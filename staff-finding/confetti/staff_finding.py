@@ -185,7 +185,7 @@ def estimate_staff_space(frags, strip_w=200, min_lag=None):
     rows, cols = pts[:, 0], pts[:, 1]
     H = rows.max() + 1
     stroke = float(np.median([f.thickness for f in frags]))
-    min_lag = int(min_lag or max(4, 3 * stroke))
+    min_lag = int(min_lag or max(4, 2 * stroke))
     max_lag = H // 3
     acc = np.zeros(max_lag + 1)
     for c0 in range(0, cols.max() + 1, strip_w):

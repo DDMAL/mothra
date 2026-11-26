@@ -1,0 +1,4 @@
+# ground truth is private (DDMAL-lab/mothra-stafflines-groundtruth); keep only this placeholder
+*
+!.gitignore
+!README.md
