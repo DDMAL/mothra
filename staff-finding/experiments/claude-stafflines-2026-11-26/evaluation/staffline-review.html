@@ -48,8 +48,8 @@ header h1 { font-size: 17px; margin: 0; letter-spacing: .01em; white-space: nowr
 main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
 .stage { position: relative; overflow: hidden; background: var(--stage); cursor: grab; touch-action: none; }
 .stage.dragging { cursor: grabbing; }
-.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
-.world img { position: absolute; left: 0; top: 0; display: block; user-select: none; -webkit-user-drag: none; background: #e9e4d8; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; background: #fff; }
+.world img { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
 .world svg { position: absolute; left: 0; top: 0; overflow: visible; }
 svg polyline { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 /* stroke widths are set in scan pixels from the current zoom (see apply()) so they stay constant on screen */
@@ -67,6 +67,8 @@ svg:not(.trace-colors) .ln.matched :is(.v, .i) { stroke: var(--tp); }
 svg:not(.trace-colors) .ln.unmatched :is(.v, .i) { stroke: var(--fp); }
 .mode { display: grid; gap: 5px; margin-bottom: 12px; }
 .mode select { width: 100%; padding: .4em; font: inherit; }
+.background-controls h2 { margin: 0; }
+.ctl.background-controls .rng { grid-template-columns: 112px minmax(0, 1fr) 40px; }
 .match-stats { font: 12px/1.5 var(--font-mono); margin: 8px 0 0; }
 .match-stats strong { color: var(--ink); }
 .match-note { font-size: 12px; color: var(--muted); margin: 0; }
@@ -109,6 +111,7 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
 .bar .bi { background: var(--inf); }
 .barlab { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .legend { display: grid; gap: 6px; font-size: 13px; }
+.legend:has(#traceColors:checked) .match-swatch { display: none; }
 .legend label, .ctl label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sw { width: 26px; height: 0; border-top: 3px solid; border-radius: 2px; flex: none; }
 .ctl { display: grid; gap: 8px; font-size: 13px; }
@@ -144,7 +147,8 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
 <main>
   <section class="stage" id="stage" aria-label="Scan with trace overlay">
     <div class="world" id="world">
-      <img id="scan" alt="">
+      <img id="scan" alt="" hidden>
+      <img id="pacoScan" alt="" hidden>
       <svg id="ov" xmlns="http://www.w3.org/2000/svg"></svg>
     </div>
     <div class="zoombtns">
@@ -172,6 +176,20 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
         </table>
       </details>
     </section>
+    <section class="ctl background-controls">
+      <h2>Background opacity</h2>
+      <div class="rng">
+        <label for="originalOpacity">Original scan</label>
+        <input type="range" id="originalOpacity" min="0" max="100" value="55">
+        <output id="originalOpacityValue" for="originalOpacity">55%</output>
+      </div>
+      <div class="rng">
+        <label for="pacoOpacity">Paco staff layer</label>
+        <input type="range" id="pacoOpacity" min="0" max="100" value="100" aria-describedby="pacoNote" disabled>
+        <output id="pacoOpacityValue" for="pacoOpacity">100%</output>
+      </div>
+      <p class="match-note" id="pacoNote">Claude traces and scores use the original scan.</p>
+    </section>
     <section>
       <label class="mode">Matching tolerance
         <select id="mode">
@@ -184,9 +202,9 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
         <label><input type="checkbox" id="showGT" checked><span class="sw" style="border-color:var(--gt)"></span>Ground-truth boxes</label>
         <label class="box-fill"><input type="checkbox" id="shadeGT" checked>Shade box interiors</label>
         <div class="match-note"><span class="sw dashed" style="display:inline-block; border-color:var(--gt)"></span> Dashed box = unmatched ground truth</div>
-        <label><input type="checkbox" id="showTP" checked><span class="sw" style="border-color:var(--tp)"></span>Matched Claude traces</label>
-        <label><input type="checkbox" id="showFP" checked><span class="sw" style="border-color:var(--fp)"></span>Unmatched Claude traces</label>
-        <label><input type="checkbox" id="traceColors">Use Claude’s visible/inferred colors</label>
+        <label><input type="checkbox" id="showTP" checked><span class="sw match-swatch" style="border-color:var(--tp)"></span>Matched Claude traces</label>
+        <label><input type="checkbox" id="showFP" checked><span class="sw match-swatch" style="border-color:var(--fp)"></span>Unmatched Claude traces</label>
+        <label><input type="checkbox" id="traceColors" checked>Use Claude’s visible/inferred colors</label>
         <div class="match-note" id="traceLegend" hidden>Blue = visible segment; green = inferred segment.</div>
       </div>
     </section>
@@ -196,7 +214,6 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
       <label><input type="checkbox" id="showHalo">White halo under traces</label>
       <div class="rng"><label for="lw">Line width</label><input type="range" id="lw" min="0.5" max="5" step="0.25" value="1.5"><output id="lwo">1.5</output></div>
       <div class="rng"><label for="op">Trace opacity</label><input type="range" id="op" min="0.15" max="1" step="0.05" value="0.9"><output id="opo">90%</output></div>
-      <div class="rng"><label for="fade">Scan fade</label><input type="range" id="fade" min="0" max="0.85" step="0.05" value="0"><output id="fadeo">0%</output></div>
     </section>
     <section>
       <h2>How matching works</h2>
@@ -223,7 +240,7 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const stage = $('stage'), world = $('world'), img = $('scan'), svg = $('ov'), tip = $('tip');
+  const stage = $('stage'), world = $('world'), img = $('scan'), paco = $('pacoScan'), svg = $('ov'), tip = $('tip');
   const NS = 'http://www.w3.org/2000/svg';
   const DATA = window.STAFFLINE_EVALUATION;
   const PAGES = DATA?.pages || [];
@@ -347,8 +364,7 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
     svg.classList.toggle('hide-all', spaceHeld);
     svg.classList.toggle('ids-on', $('showIds').checked);
     svg.classList.toggle('halo-on', $('showHalo').checked);
-    img.style.opacity = 1 - +$('fade').value;
-    $('lwo').textContent = lw; $('opo').textContent = Math.round(op * 100) + '%'; $('fadeo').textContent = Math.round(+$('fade').value * 100) + '%';
+    $('lwo').textContent = lw; $('opo').textContent = Math.round(op * 100) + '%';
   }
 
   function pct(a, b) { return b ? Math.round(100 * a / b) : 0; }
@@ -404,20 +420,64 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
     if (zoom) zoomToLine(pageData.lines.find(L => L.id === id));
   }
 
-  // ---------------- pages
+  // ---------------- scans and pages
+  function updateBackgroundOpacity() {
+    const originalValue = $('originalOpacity').value;
+    const pacoValue = $('pacoOpacity').value;
+    img.style.opacity = originalValue / 100;
+    paco.style.opacity = pacoValue / 100;
+    $('originalOpacityValue').textContent = originalValue + '%';
+    $('pacoOpacityValue').textContent = pacoValue + '%';
+  }
+
+  function loadBackgrounds() {
+    const [height, width] = pageData.shape;
+    const name = encodeURIComponent(pageData.name);
+    const description = `${pageData.org}, fol. ${pageData.folio}`;
+    const loading = $('loading');
+    const note = $('pacoNote');
+    const pacoOpacity = $('pacoOpacity');
+    world.style.width = width + 'px';
+    world.style.height = height + 'px';
+    img.hidden = paco.hidden = true;
+    img.alt = description;
+    paco.alt = description + ' · Paco staff layer';
+    loading.textContent = 'Loading full-resolution scan…';
+    loading.hidden = false;
+    note.textContent = 'Loading Paco staff layer…';
+    pacoOpacity.disabled = true;
+
+    const matchesPage = layer => layer.naturalWidth === width && layer.naturalHeight === height;
+    img.onload = () => {
+      if (!matchesPage(img)) {
+        loading.textContent = 'Scan dimensions differ from the overlay data.';
+        return;
+      }
+      img.hidden = false;
+      loading.hidden = true;
+    };
+    img.onerror = () => { loading.textContent = 'Scan failed to load from the input folder.'; };
+    paco.onload = () => {
+      if (!matchesPage(paco)) {
+        note.textContent = 'Paco layer dimensions differ from the scan.';
+        return;
+      }
+      paco.hidden = false;
+      pacoOpacity.disabled = false;
+      note.textContent = 'Claude traces and scores use the original scan.';
+    };
+    paco.onerror = () => { note.textContent = 'Paco layer unavailable for this page.'; };
+
+    updateBackgroundOpacity();
+    img.src = `../input/${name}.jpg`;
+    paco.src = `../input/paco/${name}.png`;
+  }
+
   function showPage(k, fromHash) {
     if (k === cur || k < 0 || k >= PAGES.length) return;
     cur = k; pageData = PAGES[k]; selId = null;
     document.querySelectorAll('.tab').forEach((t, j) => t.setAttribute('aria-selected', j === k ? 'true' : 'false'));
-    const [H, W] = pageData.shape;
-    img.style.width = W + 'px'; img.style.height = H + 'px';
-    img.alt = `${pageData.org}, fol. ${pageData.folio}`;
-    const loading = $('loading');
-    loading.textContent = 'Loading full-resolution scan…';
-    loading.hidden = false;
-    img.onload = () => { loading.hidden = true; };
-    img.onerror = () => { loading.textContent = 'Scan failed to load from the input folder.'; };
-    img.src = `../input/${pageData.name}.jpg`;
+    loadBackgrounds();
     drawOverlay(pageData); renderPanel(pageData); fit();
     if (!fromHash) { try { history.replaceState(null, '', '#' + slug(pageData.name)); } catch (e) { location.hash = slug(pageData.name); } }
   }
@@ -475,8 +535,9 @@ aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; co
   stage.addEventListener('dblclick', e => { const r = stage.getBoundingClientRect(); zoomAt(2, e.clientX - r.left, e.clientY - r.top); });
   $('zin').onclick = () => zoomCenter(1.5); $('zout').onclick = () => zoomCenter(1 / 1.5); $('zfit').onclick = fit;
   $('z11').onclick = () => { const r = stage.getBoundingClientRect(); zoomAt(1 / view.s, r.width / 2, r.height / 2); };
-  ['showGT', 'shadeGT', 'showTP', 'showFP', 'traceColors', 'showAll', 'showIds', 'showHalo', 'lw', 'op', 'fade']
+  ['showGT', 'shadeGT', 'showTP', 'showFP', 'traceColors', 'showAll', 'showIds', 'showHalo', 'lw', 'op']
     .forEach(id => $(id).addEventListener('input', styleOverlay));
+  ['originalOpacity', 'pacoOpacity'].forEach(id => $(id).addEventListener('input', updateBackgroundOpacity));
   $('mode').addEventListener('change', () => {
     if (!pageData) return;
     updateMatches();
