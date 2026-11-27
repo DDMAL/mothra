@@ -1,0 +1,88 @@
+--- staff_finding.py
++++ staff_finding.py
+@@ -238,11 +238,31 @@
+     anchor_len = anchor_len or max(4 * stroke, 0.5 * s)
+     reach = reach if reach is not None else 2 * s
+ 
++    bounds = {id(f): (float(f.path[:, 0].min()), float(f.path[:, 0].max())) for f in frags}
++    # Any valid k is at most max_k, so dy is at most this bound. Interpolated rows
++    # are bounded by the respective path endpoints in y, regardless of x overlap.
++    allowed_dy = (max_k + tol * np.sqrt(max_k)) * s + 1e-7
++    last_anchors = None
++    anchor_bounds = None
+     def offsets(a, anchors):
+         xs = np.linspace(a.left[1], a.right[1], min(7, max(2, len(a.path))))
+         ya = _y_at(a, xs)
+         ks = set()
+-        for b in anchors:
++        nonlocal last_anchors, anchor_bounds
++        if anchors is not last_anchors:
++            last_anchors = anchors
++            anchor_bounds = np.array([
++                (b.left[1], b.right[1], *bounds[id(b)]) for b in anchors
++            ], dtype=float).reshape(-1, 4)
++        low, high = bounds[id(a)]
++        left, right, low_b, high_b = anchor_bounds.T
++        # Retain ascending index order and the original checks below.
++        discarded = (
++            (right < a.left[1] - reach) | (left > a.right[1] + reach)
++            | (low_b - high > allowed_dy) | (low - high_b > allowed_dy)
++        )
++        for j in np.flatnonzero(~discarded):
++            b = anchors[j]
+             if b is a:
+                 continue
+             if b.right[1] < a.left[1] - reach or b.left[1] > a.right[1] + reach:
+--- link_lines.py
++++ link_lines.py
+@@ -139,9 +139,12 @@
+                      c.end_fit("left", span, slope_at(c.x0, yr))))
+ 
+     cand = []
++    left_x = np.array([b[1][0] for b in ends])
+     for i, a in enumerate(chains):
+         ax, ay, aslope = ends[i][0]
+-        for j, b in enumerate(chains):
++        dx_range = left_x - ax
++        for j in np.flatnonzero((dx_range >= min_gap) & (dx_range <= max_gap)):
++            b = chains[j]
+             if i == j:
+                 continue
+             bx, by, bslope = ends[j][1]
+@@ -294,12 +297,23 @@
+ def merge_overlapping(chains, s, lat_tol, barriers=()):
+     """Merge chains that run along the same row while overlapping in x
+     (end-to-end linking can't join those)."""
++    def box(chain, curve):
++        return (chain.x0, chain.x1, float(curve[:, 1].min()), float(curve[:, 1].max()))
++
++    curves = [fit_curve(c.pts, step=s / 2) for c in chains]
++    bounds = np.array([box(c, curve) for c, curve in zip(chains, curves)], dtype=float).reshape(-1, 4)
++    limit = max(0.12 * s, lat_tol) + 1e-7
+     changed = True
+     while changed:
+         changed = False
+-        curves = [fit_curve(c.pts, step=s / 2) for c in chains]
+         for i in range(len(chains)):
+-            for j in range(i + 1, len(chains)):
++            x0, x1, y0, y1 = bounds[i]
++            nbrs = bounds[i+1:]
++            may_merge = (
++                (np.minimum(x1, nbrs[:, 1]) - np.maximum(x0, nbrs[:, 0]) > 0)
++                & (nbrs[:, 2] - y1 <= limit) & (y0 - nbrs[:, 3] <= limit)
++            )
++            for j in np.flatnonzero(may_merge) + (i + 1):
+                 a, b = max(chains[i].x0, chains[j].x0), min(chains[i].x1, chains[j].x1)
+                 if b - a <= 0:
+                     continue
+@@ -316,6 +330,10 @@
+                 if dy <= 0.12 * s or (dy <= lat_tol and shared < 0.3):
+                     chains[i] = Chain(chains[i].pieces + chains[j].pieces)
+                     del chains[j]
++                    curves[i] = fit_curve(chains[i].pts, step=s / 2)
++                    del curves[j]
++                    bounds[i] = box(chains[i], curves[i])
++                    bounds = np.delete(bounds, j, axis=0)
+                     changed = True
+                     break
+             if changed:

@@ -1,0 +1,11 @@
+# Source data from the gated lab datasets and local work products.
+/input/
+/ground truth/
+/output/
+/evaluation/review-data.js
+/evaluation/hanwen-originals/predictions/
+/process_notes.md
+/scripts.zip
+/scripts/dev/
+.DS_Store
+__pycache__/

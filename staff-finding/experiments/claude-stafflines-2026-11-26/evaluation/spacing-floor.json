@@ -1,0 +1,139 @@
+{
+ "tol": 0.3,
+ "min_sp": 10.0,
+ "dedup": 0.0,
+ "summary": {
+  "all": {
+   "pages": 6,
+   "micro_precision": 0.9191374663072777,
+   "micro_recall": 0.9166666666666666,
+   "micro_f1": 0.917900403768506,
+   "page_mean_f1": 0.9248254770989615,
+   "page_std_f1": 0.08745239701468814
+  },
+  "staved": {
+   "pages": 6,
+   "micro_precision": 0.9191374663072777,
+   "micro_recall": 0.9166666666666666,
+   "micro_f1": 0.917900403768506,
+   "page_mean_f1": 0.9248254770989615,
+   "page_std_f1": 0.08745239701468814
+  }
+ },
+ "pages": [
+  {
+   "stem": "BodleianClarke29_55v",
+   "status": "ok",
+   "n_gt": 20,
+   "all": {
+    "n_pred": 20,
+    "tp": 20,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "staved": {
+    "n_pred": 20,
+    "tp": 20,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   }
+  },
+  {
+   "stem": "BodleianClarke29_56r",
+   "status": "ok",
+   "n_gt": 16,
+   "all": {
+    "n_pred": 12,
+    "tp": 12,
+    "precision": 1.0,
+    "recall": 0.75,
+    "f1": 0.8571428571428571
+   },
+   "staved": {
+    "n_pred": 12,
+    "tp": 12,
+    "precision": 1.0,
+    "recall": 0.75,
+    "f1": 0.8571428571428571
+   }
+  },
+  {
+   "stem": "CH-Fco_Ms2_108v",
+   "status": "ok",
+   "n_gt": 47,
+   "all": {
+    "n_pred": 48,
+    "tp": 46,
+    "precision": 0.9583333333333334,
+    "recall": 0.9787234042553191,
+    "f1": 0.968421052631579
+   },
+   "staved": {
+    "n_pred": 48,
+    "tp": 46,
+    "precision": 0.9583333333333334,
+    "recall": 0.9787234042553191,
+    "f1": 0.968421052631579
+   }
+  },
+  {
+   "stem": "D-WIl_Hs2_466r",
+   "status": "ok",
+   "n_gt": 157,
+   "all": {
+    "n_pred": 159,
+    "tp": 152,
+    "precision": 0.9559748427672956,
+    "recall": 0.9681528662420382,
+    "f1": 0.9620253164556962
+   },
+   "staved": {
+    "n_pred": 159,
+    "tp": 152,
+    "precision": 0.9559748427672956,
+    "recall": 0.9681528662420382,
+    "f1": 0.9620253164556962
+   }
+  },
+  {
+   "stem": "Ms-608_1v_copy",
+   "status": "ok",
+   "n_gt": 44,
+   "all": {
+    "n_pred": 44,
+    "tp": 44,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   },
+   "staved": {
+    "n_pred": 44,
+    "tp": 44,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0
+   }
+  },
+  {
+   "stem": "Ms_608_015v",
+   "status": "ok",
+   "n_gt": 88,
+   "all": {
+    "n_pred": 88,
+    "tp": 67,
+    "precision": 0.7613636363636364,
+    "recall": 0.7613636363636364,
+    "f1": 0.7613636363636364
+   },
+   "staved": {
+    "n_pred": 88,
+    "tp": 67,
+    "precision": 0.7613636363636364,
+    "recall": 0.7613636363636364,
+    "f1": 0.7613636363636364
+   }
+  }
+ ]
+}
