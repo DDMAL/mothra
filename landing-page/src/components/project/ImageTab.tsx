@@ -204,28 +204,34 @@ export default function ImageTab({
     onPageDone: () => void,
   ): Promise<{ name: string; src: string }[]> => {
     const baseName = file.name.replace(/\.pdf$/i, "");
-    const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() })
-      .promise;
+    const loadingTask = pdfjsLib.getDocument({
+      data: await file.arrayBuffer(),
+    });
+    const pdf = await loadingTask.promise;
     const results: { name: string; src: string }[] = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const viewport = page.getViewport({ scale: 300 / 72 });
-      const canvas = document.createElement("canvas");
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({
-        canvasContext: canvas.getContext("2d")!,
-        canvas,
-        viewport,
-      }).promise;
-      const blob = await new Promise<Blob>((res) =>
-        canvas.toBlob((b) => res(b!), "image/png"),
-      );
-      results.push({
-        name: `${baseName} (page${i}).png`,
-        src: URL.createObjectURL(blob),
-      });
-      onPageDone();
+    try {
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const viewport = page.getViewport({ scale: 300 / 72 });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        // pdf.js >= 5 takes the canvas itself; `canvasContext` is deprecated.
+        await page.render({ canvas, viewport }).promise;
+        const blob = await new Promise<Blob>((res) =>
+          canvas.toBlob((b) => res(b!), "image/png"),
+        );
+        results.push({
+          name: `${baseName} (page${i}).png`,
+          src: URL.createObjectURL(blob),
+        });
+        onPageDone();
+      }
+    } finally {
+      // Releases the document's worker-side resources; without it every
+      // converted PDF stayed resident in the pdf.js worker. (pdf.js 6 moved
+      // destroy() from PDFDocumentProxy to the loading task.)
+      await loadingTask.destroy();
     }
     return results;
   };
@@ -535,13 +541,15 @@ export default function ImageTab({
       // oversized-image check below aren't known until after rendering
       let pdfPageFiles: File[] = [];
       if (pdfFiles.length > 0) {
-        const pdfDocs = await Promise.all(
-          pdfFiles.map(
-            async (f) =>
-              pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise,
+        const countTasks = await Promise.all(
+          pdfFiles.map(async (f) =>
+            pdfjsLib.getDocument({ data: await f.arrayBuffer() }),
           ),
         );
+        const pdfDocs = await Promise.all(countTasks.map((t) => t.promise));
         const total = pdfDocs.reduce((s, d) => s + d.numPages, 0);
+        // Opened only to count pages -- pdfToImages re-opens each one.
+        await Promise.all(countTasks.map((t) => t.destroy()));
         setPdfProgress({ done: 0, total });
 
         let done = 0;
@@ -1236,7 +1244,6 @@ export default function ImageTab({
           <input
             ref={folderInputRef}
             type="file"
-            // @ts-expect-error
             webkitdirectory=""
             className="hidden"
             onChange={(e) => {
