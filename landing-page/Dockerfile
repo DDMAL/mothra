@@ -2,7 +2,11 @@
 # Prerequisite: git submodules must be checked out before `docker build`
 # (`git submodule update --init --recursive`) — `neon/` is a submodule and
 # this stage's `npm run build` builds it as part of `build:neon`.
-FROM node:20-slim AS frontend-build
+# node:22, not 20: Node 20 is EOL (04/2026), and pdfjs-dist 6.x / eslint 10
+# declare engines >=22.13. Not 24 yet: neon/ still builds with webpack 4 +
+# hard-source-webpack-plugin (hence --openssl-legacy-provider in build:neon),
+# which upstream Neon only builds/tests on Node 22.
+FROM node:22-slim AS frontend-build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -19,8 +23,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
     && rm -f neon/.git \
     && git -C neon init -q \
     && git -C neon -c user.email=docker@build -c user.name=docker commit --allow-empty -q -m init
-# build:neon shells out to `yarn` — node:20-slim already ships it, no install needed
-RUN npm run build
+# build:neon shells out to `npx yarn` — node:22-slim ships yarn 1.22, so npx
+# resolves it locally rather than downloading one.
+# CYPRESS_INSTALL_BINARY=0: neon/'s yarn install would otherwise download the
+# ~500MB Cypress binary (a devDependency for Neon's own e2e suite) on every
+# uncached build; nothing in this image runs Cypress.
+RUN CYPRESS_INSTALL_BINARY=0 npm run build
 
 # ---- stage 2: python runtime ----
 FROM python:3.11-slim AS runtime
