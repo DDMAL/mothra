@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 import io
 import json
 import shutil
@@ -508,7 +508,9 @@ def duplicate_project(project_id: int, current_user=Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="project not found")
 
         new_name = f"{row[0]} (copy)"
-        now = datetime.utcnow()
+        # Aware, not utcnow(): both columns are TIMESTAMPTZ, and a naive
+        # value is read in the DB session's timezone, not as UTC.
+        now = datetime.now(timezone.utc)
         cur.execute(
             "INSERT INTO projects (user_id, name, steps_unlocked, last_opened_at, created_at)"
             " VALUES (%s, %s, 0, %s, %s) RETURNING id",

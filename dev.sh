@@ -99,9 +99,11 @@ WORKER_BIN="$ROOT/landing-page/scripts/.venv/bin/celery"
 [ -x "$IC_BIN" ]      || die "missing IC venv: $IC_BIN
   → cd ic/api && uv sync"
 [ -x "$API_UVICORN" ] || die "missing landing-page venv: $API_UVICORN
-  → cd landing-page/scripts && python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt"
+  → cd landing-page/scripts && python3.12 -m venv .venv && source .venv/bin/activate \
+      && pip install torch==2.14.1 torchvision==0.29.1 && pip install --no-deps -r requirements.txt \
+      && pip install -e ../../staff-finding"
 [ -x "$WORKER_BIN" ]  || die "missing celery in landing-page venv: $WORKER_BIN
-  → cd landing-page/scripts && source .venv/bin/activate && pip install -r requirements.txt"
+  → cd landing-page/scripts && source .venv/bin/activate && pip install --no-deps -r requirements.txt"
 [ -d "$ROOT/landing-page/node_modules" ] || die "landing-page deps not installed
   → cd landing-page && npm install"
 [ -f "$ROOT/landing-page/scripts/.env" ] || echo "${C_ERR}warning:${C_RST} landing-page/scripts/.env not found — backend may fail (DATABASE_URL/MOTHRA_SECRET)" >&2

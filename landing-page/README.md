@@ -37,7 +37,8 @@ tables and how the job queue works end to end).
 ## Prerequisites
 
 - **Node.js** (Vite + React frontend) — any recent LTS works.
-- **Python 3.9+** for the landing-page backend venv.
+- **Python 3.12** for the landing-page backend venv (`requirements.txt` is
+  locked for it).
 - **Python 3.10** specifically for `text-service` (`kraken`/`htrflow` pin to
   it).
 - **[uv](https://docs.astral.sh/uv/)** for the `ic/api` venv (`ic/` uses
@@ -94,10 +95,18 @@ npm install
 
 ```bash
 cd landing-page/scripts
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install torch==2.14.1 torchvision==0.29.1   # same pins as requirements.in
+pip install --no-deps -r requirements.txt
+pip install -e ../../staff-finding
 ```
+
+`requirements.txt` is a lock generated from `requirements.in` by
+`./lock-requirements.sh`; it deliberately leaves torch out (which build to
+install is per-platform — the Docker image uses the CUDA 12.6 one), hence the
+separate first install. To change a dependency, edit `requirements.in` and
+re-run the script.
 
 Create `landing-page/scripts/.env`:
 

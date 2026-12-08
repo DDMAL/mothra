@@ -9,6 +9,11 @@ afterward, in Python. That meant the effective confidence floor could never
 go below 0.25 no matter what was configured. Fixed by passing conf= directly
 into the model call.
 
+max_det= passthrough: Ultralytics' implicit per-image box cap moved
+300 -> 1000 in 8.4.228, so an image build's cap depended on which version it
+resolved -- dense pages were truncated at exactly 300 boxes on 8.4.226. Every
+model call now passes MAX_DETECTIONS explicitly.
+
 RGB/BGR: every image array in this codebase is canonically RGB (PIL's
 default), but Ultralytics treats a raw array input as already BGR (matching
 what its own file-path loader produces via cv2). infer()/infer_text_music()/
@@ -44,7 +49,7 @@ if "models_api" not in sys.modules:
     sys.modules["models_api"] = models_api_stub
 
 sys.modules.pop("yolo_inference", None)
-from yolo_inference import YoloModelSet, _append_boxes, to_bgr  # noqa: E402
+from yolo_inference import MAX_DETECTIONS, YoloModelSet, _append_boxes, to_bgr  # noqa: E402
 
 
 class _TensorLike(list):
@@ -74,18 +79,21 @@ class FakeYoloModel:
     def __init__(self):
         self.last_conf = None
         self.last_arr = None
+        self.last_max_det = None
         self.call_count = 0
 
-    def __call__(self, img_arr, conf=None, device=None, verbose=False):
+    def __call__(self, img_arr, conf=None, device=None, max_det=None, verbose=False):
         self.last_conf = conf
         self.last_arr = img_arr
+        self.last_max_det = max_det
         self.call_count += 1
         return [FakeResult(boxes=[])]
 
     def predict(self, source, conf=None, iou=None, imgsz=None, device=None,
-                save=False, verbose=False):
+                max_det=None, save=False, verbose=False):
         self.last_conf = conf
         self.last_arr = source
+        self.last_max_det = max_det
         self.call_count += 1
         return [FakeResult(boxes=[])]
 
@@ -244,3 +252,43 @@ def test_infer_staves_raw_boxes_converts_rgb_to_bgr():
     assert st_model.last_arr[0, 0].tolist() == [30, 20, 10]
     assert st_model.last_conf == 0.15
     assert rgb[0, 0].tolist() == [10, 20, 30]
+
+
+def test_max_detections_is_not_the_old_ultralytics_default():
+    assert MAX_DETECTIONS == 1000
+
+
+def test_every_model_call_passes_max_det():
+    """Each entry point must pin the cap itself rather than inherit whatever
+    the installed ultralytics defaults to (300 before 8.4.228, 1000 after)."""
+    model_set, tm_model, st_model = _medieval_model_set(
+        tm_threshold=0.10, st_threshold=0.20,
+    )
+    model_set.infer(img_arr=_rgb_pixel())
+    assert tm_model.last_max_det == MAX_DETECTIONS
+    assert st_model.last_max_det == MAX_DETECTIONS
+
+    for method in ("infer_text_music", "infer_staves"):
+        model_set, tm_model, st_model = _medieval_model_set(
+            tm_threshold=0.10, st_threshold=0.20,
+        )
+        getattr(model_set, method)(img_arr=_rgb_pixel())
+        called = tm_model if method == "infer_text_music" else st_model
+        assert called.last_max_det == MAX_DETECTIONS, method
+
+    model_set, tm_model, st_model = _medieval_model_set(
+        tm_threshold=0.10, st_threshold=0.20,
+    )
+    model_set.infer_staves_raw_boxes(_rgb_pixel(), conf=0.15, iou=0.7, imgsz=1280)
+    assert st_model.last_max_det == MAX_DETECTIONS
+
+    single_model = FakeYoloModel()
+    YoloModelSet(
+        medieval_models=None, class_maps=None,
+        single_model=single_model, custom_cls_map={0: 0},
+        tm_threshold=0.5, tm_device="cpu",
+        st_threshold=0.5, st_device="cpu",
+        confidence_threshold=0.15, device="cpu",
+        stored_model_id="model-1", model_label="custom", model_hash="hash",
+    ).infer(img_arr=_rgb_pixel())
+    assert single_model.last_max_det == MAX_DETECTIONS

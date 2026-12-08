@@ -44,7 +44,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.12"  # matches the backend image and its lock
 
       # Pillow: staffline_adapter.py's own import chain (encode_to_mei.py)
       # needs it beyond stdlib + the staff-finding package. PyYAML: pulled

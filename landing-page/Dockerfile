@@ -31,7 +31,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 RUN CYPRESS_INSTALL_BINARY=0 npm run build
 
 # ---- stage 2: python runtime ----
-FROM python:3.11-slim AS runtime
+# 3.12: what requirements.txt is locked for (numpy 2.5 needs >=3.12), and
+# what text-service/paco/ic run too.
+FROM python:3.12-slim AS runtime
 # opencv (pulled in transitively by ultralytics) needs libGL/glib at import time
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl1 libglib2.0-0 \
@@ -43,14 +45,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /app
 COPY scripts/requirements.txt ./scripts/requirements.txt
-# ultralytics pulls in torch/torchvision transitively; install the CUDA 12 build
-# first (cu121 ships sm_90/Hopper cubins so no PTX JIT) so the requirements.txt
-# install below sees torch already satisfied. CUDA runtime libs come from this
-# wheel — no CUDA base image needed; the host driver is injected by the k8s
-# `nvidia` RuntimeClass. On CPU-only nodes this same image runs on CPU via the
-# app's auto-device (torch.cuda.is_available() -> False).
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121
-RUN pip install --no-cache-dir -r scripts/requirements.txt
+# torch first, from the CUDA 12.6 index: requirements.txt deliberately leaves
+# torch/torchvision (and PyPI torch's CUDA 13 runtime wheels) out, so the lock
+# install below can't pull a second, mismatched CUDA stack -- keep these two
+# pins equal to requirements.in's. cu126 ships sm_90/Hopper cubins (no PTX
+# JIT) and is the newest CUDA 12 index carrying torch 2.14.x; torch 2.15 is
+# cu132-only. CUDA runtime libs come from this wheel -- no CUDA base image
+# needed; the host driver is injected by the k8s `nvidia` RuntimeClass. On
+# CPU-only nodes this same image runs on CPU via the app's auto-device
+# (torch.cuda.is_available() -> False).
+RUN pip install --no-cache-dir torch==2.14.1 torchvision==0.29.1 \
+      --index-url https://download.pytorch.org/whl/cu126
+# --no-deps: requirements.txt is a complete lock (minus torch), so nothing
+# needs resolving; `pip check` then fails the build if the lock ever stops
+# being complete, instead of shipping an image with a missing import.
+RUN pip install --no-cache-dir --no-deps -r scripts/requirements.txt && pip check
 # staff-finding/ is a sibling repo dir, outside this build context (context is
 # landing-page/, not the repo root) — provided via the "staff_finding"
 # additional build context (docker-compose.yml's build.additional_contexts /

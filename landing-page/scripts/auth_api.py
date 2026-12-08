@@ -606,7 +606,7 @@ def verify_password(plain: str, hashed: str) -> bool:
     return bcrypt.checkpw(_pre_hash(plain).encode(), hashed.encode())
 
 def create_token(user_id: int) -> str:
-    exp = datetime.utcnow() + timedelta(hours=TOKEN_EXPIRE_HOURS)
+    exp = datetime.now(timezone.utc) + timedelta(hours=TOKEN_EXPIRE_HOURS)
     return jwt.encode({"sub": str(user_id), "exp": exp}, SECRET_KEY, algorithm=ALGORITHM)
 
 def _hash_token(raw: str) -> str:
@@ -624,9 +624,9 @@ def _hash_token(raw: str) -> str:
 
 def create_refresh_token(user_id: int) -> str:
     raw = secrets.token_urlsafe(32)
-    # Timezone-aware, unlike the JWT `exp`s nearby: expires_at is TIMESTAMPTZ,
-    # and Postgres reads a naive value in the *session's* timezone, so a
-    # utcnow() here lands hours off on any server not running in UTC.
+    # Timezone-aware: expires_at is TIMESTAMPTZ, and Postgres reads a naive
+    # value in the *session's* timezone, so a naive utcnow() here would land
+    # hours off on any server not running in UTC.
     expires_at = datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     with db_cursor() as (con, cur):
         cur.execute(
@@ -640,7 +640,7 @@ def _make_edit_token(project_id: int, mei_id: str) -> str:
     payload = {
         "project_id": project_id,
         "mei_id": mei_id,
-        "exp": datetime.utcnow() + timedelta(hours=24)
+        "exp": datetime.now(timezone.utc) + timedelta(hours=24)
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
