@@ -1,5 +1,6 @@
 # Top-level backend dependencies. requirements.txt is the lock generated from
-# this file -- edit here, then re-lock with ./lock-requirements.sh (needs uv).
+# this file -- edit here, then re-lock from the repo root with
+# `./lock-requirements.sh landing-page/scripts` (needs uv).
 #
 # torch/torchvision are pinned here so the lock resolves everything else
 # against that exact pair, but they're kept OUT of requirements.txt (along with
