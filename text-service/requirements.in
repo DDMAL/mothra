@@ -9,7 +9,7 @@
 # Unpinned, that trick silently failed -- the CPU index's newest torch was
 # newer than kraken's `torch<=2.14` allows, so pip swapped in PyPI's CUDA 13
 # build and the image carried ~3 GB of CUDA libraries it never used.
-# 2.14.0, not the backend's 2.14.1: kraken 7.3 declares `torch<=2.14`, which
+# 2.14.0, not the backend's 2.14.1: kraken 7.x declares `torch<=2.14`, which
 # under PEP 440 excludes 2.14.1. torchvision 0.29.0 is the release built for
 # it. Keep this pair in step with the Dockerfile's torch line.
 torch==2.14.0
@@ -20,8 +20,14 @@ uvicorn>=0.29.0
 python-multipart>=0.0.30
 
 # mothra-text's own direct imports (run_pipeline.py + steps/).
-# kraken 7.x: kraken 8 removes blla.segment/rpred, which mothra-text calls.
-kraken>=7.3,<8
+# kraken 7.2, pinned exactly: what staging and production ran before this lock
+# existed. 7.3 was compared on identical inputs (2026-12-09) and changes OCR
+# output -- on GentAnt1475_0017 it drops a line of real text ("...venerit
+# filius hominis putas inveniet fidem super te[rram]") while reading a few
+# other words better. Moving to 7.3 should be its own change, checked on more
+# than three pages. (kraken 8 removes blla.segment/rpred, which mothra-text
+# calls, so it isn't an option without upstream work.)
+kraken==7.2
 htrflow==0.2.6
 htrmopo
 biopython

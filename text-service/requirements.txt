@@ -153,7 +153,7 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kiwisolver==1.5.1
     # via matplotlib
-kraken==7.3
+kraken==7.2
     # via -r requirements.in
 lazy-loader==0.6
     # via scikit-image
