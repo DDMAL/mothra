@@ -44,7 +44,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Harmless on CPU-only nodes — torch just reports cuda unavailable and runs on CPU.
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /app
-COPY scripts/requirements.txt ./scripts/requirements.txt
 # torch first, from the CUDA 12.6 index: requirements.txt deliberately leaves
 # torch/torchvision (and PyPI torch's CUDA 13 runtime wheels) out, so the lock
 # install below can't pull a second, mismatched CUDA stack -- keep these two
@@ -56,6 +55,12 @@ COPY scripts/requirements.txt ./scripts/requirements.txt
 # (torch.cuda.is_available() -> False).
 RUN pip install --no-cache-dir torch==2.14.1 torchvision==0.29.1 \
       --index-url https://download.pytorch.org/whl/cu126
+# Copied only now, AFTER the torch layer: that layer is ~3.8 GB, and anything
+# above it that changes -- even a comment in the lock -- gives it a new digest,
+# so every node re-pulls the whole thing (7-10+ min, enough to trip CI's 600s
+# migration wait). Placed here, it only changes with the base image or the two
+# torch pins above.
+COPY scripts/requirements.txt ./scripts/requirements.txt
 # --no-deps: requirements.txt is a complete lock (minus torch), so nothing
 # needs resolving; `pip check` then fails the build if the lock ever stops
 # being complete, instead of shipping an image with a missing import.

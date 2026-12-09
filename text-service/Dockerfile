@@ -8,7 +8,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY text-service/requirements.txt ./text-service/requirements.txt
 # torch first: requirements.txt is a complete lock *except* torch/torchvision
 # (see the repo root's lock-requirements.sh), so install the CPU-only build of
 # the pair requirements.in pins -- this service always runs on CPU, no GPU is
@@ -23,6 +22,9 @@ COPY text-service/requirements.txt ./text-service/requirements.txt
 # libraries in a CPU-only image.
 RUN pip install --no-cache-dir --no-deps torch==2.14.0 torchvision==0.29.0 \
       --index-url https://download.pytorch.org/whl/cpu
+# Copied after the torch layer so editing the lock doesn't re-version it (see
+# landing-page/Dockerfile for why that matters).
+COPY text-service/requirements.txt ./text-service/requirements.txt
 # The lock includes volpiano-display-utilities as a pinned git URL (hence git
 # above). `pip check` fails the build if the lock ever stops being complete.
 RUN pip install --no-cache-dir --no-deps -r text-service/requirements.txt && pip check
