@@ -10,6 +10,24 @@ This follows the [Mothra #278 staff-line experiment](https://github.com/DDMAL/mo
 
 The three JSON files in [Output](Output) are from the second pass. They include the original 302 neume boxes and 72 additional boxes for musical signs such as clefs, custodes, flats, and bar lines. Eight boxes have a `null` label. Each box uses the original image's pixel coordinates in `[x, y, width, height]` order with the origin at the upper left. These are Claude's predictions. Evaluation against labeled ground truth is pending. The viewer has no interval annotations.
 
+## Evaluate the saved predictions
+
+Run `python3 eval.py` from this directory. The script reads the predictions in
+`Output/` and retrieves Gen's annotation JSONs from the pinned public sources
+in [manifest.json](manifest.json). Local copies of those JSONs can be placed
+beside the script for an offline run. Use `--predictions-dir PATH` for a new
+set of prediction files.
+
+The script pairs music-symbol boxes one-to-one at IoU ≥ 0.50. It reports
+precision, recall, F1, and box accuracy (Jaccard) for each scan and for all
+three scans pooled. The saved run has 246 matches, 128 unmatched predictions,
+and 134 unmatched reference boxes.
+
+Label accuracy uses matched boxes with human-verified names. The
+[verified reference subset](verified_labels.json) covers 13 symbols.
+The default compares basic names. Add `--label-mode interval` to include
+numeric interval suffixes when comparing labels.
+
 ## Rerun
 
 From this directory, extract [neume_scripts.zip](Output/neume_scripts.zip) with `unzip Output/neume_scripts.zip`. Place the three exact scans at the project root under the input aliases above. The Hugging Face links identify the corresponding folios. Use the checksums to confirm you have the exact inputs, then follow the commands in [process_notes.md](Output/process_notes.md#rerun) starting with `mkdir -p scans viewer`.

@@ -1,0 +1,25 @@
+{
+  "scope": "Manually named glyphs recovered from the IC training preset. The matches use exact glyph geometry and pixel masks from the corresponding page exports. These are a partial reference.",
+  "source": "Hufnagel training data 06.08.26.xml",
+  "source_sha256": "0b020a371d349ac565809ba70ae8db98fd4f652b33c2c2c160ad33a8fb4ae973",
+  "labels": {
+    "test0.png": {},
+    "test1.jpg": {
+      "60523e20-33f3-47e5-bdd2-675679cab1dc": "neume.torculus32",
+      "837cfa1f-a6ec-4657-8eb1-ac0ebd36937a": "neume.torculus22",
+      "c9d76e55-c350-489c-9931-be02a5b74c35": "neume.torculus32",
+      "16e9a144-544e-4900-8e80-06356628e1eb": "neume.torculus22",
+      "9d22a7e5-0a31-4560-98f5-b4465c538ed1": "neume.torculus32",
+      "67485744-e550-44f9-b9b1-3dac2af62682": "clef.f",
+      "360a51b7-4583-4c04-9c06-42abf4dad979": "clef.f",
+      "cc6cb952-3540-4c4e-a716-d0e7c6ffd473": "clef.f",
+      "2a3c77df-cb7e-4021-8a50-0417edee8e37": "clef.f",
+      "c8a243b1-dd58-4dbf-9ea0-790c8871b6c8": "clef.f"
+    },
+    "test2.png": {
+      "f4bfdd7c-0d12-44e9-a6bd-85b311c33408": "neume.podatus2",
+      "27768c0f-0fea-4576-bdbc-40ccf1268f87": "neume.podatus3",
+      "e06dbbc6-d117-4045-8b15-68afa04261db": "clef.c"
+    }
+  }
+}

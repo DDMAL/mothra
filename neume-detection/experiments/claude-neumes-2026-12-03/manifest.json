@@ -1,0 +1,40 @@
+{
+  "three_prior_runs": [
+    {
+      "claude_input": "test0.png",
+      "source_annotation_image": "NZ-Wt MSR-03 013r copy.png",
+      "dimensions": [
+        795,
+        1145
+      ],
+      "gen_annotations": "NZ-Wt MSR-03 013r copy.json",
+      "class_2_boxes": 102,
+      "reference_url": "https://raw.githubusercontent.com/DDMAL/Standalone-Pitch-Finder/0a5fb20a787283c9d7d4c4c468054710339fdf83/NZ-Wt_MSR-03_013r/input/NZ-Wt%20MSR-03%20013r%20copy.json",
+      "reference_sha256": "a8b42bb17099114338cf15074e73eab7c2f565b7bbec4c4316434f0da018da5c"
+    },
+    {
+      "claude_input": "test1.jpg",
+      "source_annotation_image": "Antiphonal_12v_hfngl copy 2.jpg",
+      "dimensions": [
+        795,
+        1145
+      ],
+      "gen_annotations": "Antiphonal_12v_hfngl copy 2.json",
+      "class_2_boxes": 101,
+      "reference_url": "https://raw.githubusercontent.com/DDMAL/Standalone-Pitch-Finder/0a5fb20a787283c9d7d4c4c468054710339fdf83/Antiphonal_12v_hfngl/input/Antiphonal_12v_hfngl%20copy%202.json",
+      "reference_sha256": "4ffab10e25c34b6fdbea846c4ffa999bbfacb944cdeb5c30d0211bf7991c6c22"
+    },
+    {
+      "claude_input": "test2.png",
+      "source_annotation_image": "MS234 p.005 copy.png",
+      "dimensions": [
+        1064,
+        1342
+      ],
+      "gen_annotations": "MS234 p.005 copy.json",
+      "class_2_boxes": 177,
+      "reference_url": "https://raw.githubusercontent.com/DDMAL/Standalone-Pitch-Finder/0a5fb20a787283c9d7d4c4c468054710339fdf83/MS234_p005/input/MS234%20p.005%20copy.json",
+      "reference_sha256": "1fb123ad2d7e27798b3633b9e79592ce4086a7a1bf2ac71d487573bf9066d372"
+    }
+  ]
+}
