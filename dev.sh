@@ -117,8 +117,8 @@ WORKER_BIN="$ROOT/landing-page/scripts/.venv/bin/celery"
       && pip install --no-deps torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu \
       && pip install --no-deps -r requirements.txt"
 [ -x "$PACO_BIN" ] || die "missing paco-classifier-service venv: $PACO_BIN
-    → cd paco-classifier-service && python3.10 -m venv .venv && source .venv/bin/activate \
-      && pip install -r requirements.txt"
+    → cd paco-classifier-service && python3.12 -m venv .venv && source .venv/bin/activate \
+      && pip install --no-deps -r requirements.txt"
 
 if command -v redis-cli >/dev/null 2>&1; then
   redis-cli -u "$CELERY_BROKER_URL" ping >/dev/null 2>&1 || echo "${C_ERR}warning:${C_RST} Redis (Celery broker) not reachable at $CELERY_BROKER_URL — predict/encode jobs will fail to enqueue" >&2
