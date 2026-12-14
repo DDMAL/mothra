@@ -1,0 +1,45 @@
+# Top-level backend dependencies. requirements.txt is the lock generated from
+# this file -- edit here, then re-lock from the repo root with
+# `./lock-requirements.sh landing-page/scripts` (needs uv).
+#
+# torch/torchvision are pinned here so the lock resolves everything else
+# against that exact pair, but they're kept OUT of requirements.txt (along with
+# the CUDA runtime wheels PyPI's torch depends on): which build to install is a
+# per-platform choice the lock can't express -- the Dockerfile installs the
+# cu126 build from download.pytorch.org, a Mac dev venv the default PyPI wheel.
+# Install torch first, then `pip install --no-deps -r requirements.txt`.
+#
+# Why cu126 / 2.14.1: torch 2.15 is published only for CUDA 13.2 (cu132);
+# cu126 is the newest CUDA 12 index still carrying 2.14.x, and the GPU node's
+# driver (580.x) runs it. Bumping torch means re-checking that index first.
+torch==2.14.1
+torchvision==0.29.1
+
+fastapi>=0.110.0
+uvicorn>=0.29.0
+# numpy 2: the old `numpy<2` cap had no recorded reason, and nothing in
+# landing-page/scripts, staff-finding or pitch-finding uses an API numpy 2
+# removed (CI already ran the full suite on numpy 2.x + opencv 5).
+numpy>=2
+Pillow>=10.0.0
+python-jose[cryptography]>=3.3.0
+pydantic>=2.0.0
+bcrypt>=4.0.0
+python-multipart>=0.0.9
+psycopg2-binary>=2.9.9
+python-dotenv>=1.0.0
+ultralytics
+scipy
+scikit-image
+# Already arrives transitively via ultralytics, and declared again by
+# staff-finding's pyproject -- listed explicitly because pitch_stage.py's
+# algorithm now imports cv2 directly (via the submodule's glyph_pixels), so
+# dropping ultralytics would otherwise silently disable pitch finding.
+# opencv-python, NOT -headless: both provide `cv2` and installing both in one
+# environment is a known conflict (see staff-finding/pyproject.toml).
+opencv-python
+slowapi
+huggingface_hub>=0.20.0
+celery[redis]>=5.3.0
+redis>=5.0.0
+PyYAML>=6.0

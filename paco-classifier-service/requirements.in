@@ -1,0 +1,32 @@
+# Top-level dependencies for paco-classifier-service. requirements.txt is the
+# full lock generated from this file -- re-lock from the repo root with
+# `./lock-requirements.sh paco-classifier-service` (needs uv), never by hand.
+#
+# Python 3.12, like every other service in this repo.
+
+fastapi>=0.110.0
+uvicorn>=0.29.0
+# python-multipart <0.0.30 and h11 <0.16.0 both have known DoS/request-
+# smuggling CVEs (h11's is CRITICAL -- malformed chunked-encoding bodies) in
+# the exact multipart-upload path /classify's `image: UploadFile` uses.
+python-multipart>=0.0.30
+h11>=0.16.0
+
+# TensorFlow 2.22 runs Keras 3 (the `keras` package) behind tf.keras. The
+# models_v4/*.h5 weights were saved by Keras 2.5, so they load through Keras
+# 3's legacy-H5 path. main.py loads them with compile=False: the files carry
+# a Keras-2 training_config (Adam with `decay`, which Keras 3 removed), and
+# inference never needs an optimizer. Plain `tensorflow`, not
+# `tensorflow[and-cuda]`: this service runs on CPU nodes only.
+tensorflow==2.22.0
+keras>=3.12
+# TF 2.22 caps h5py below 3.15; stated here so a re-lock doesn't look like
+# an accident when newer h5py exists.
+h5py>=3.11,<3.15
+numpy>=2
+# Plain opencv-python, not -headless: what the submodule's own requirements
+# name. The Dockerfile installs the X libraries its wheel links against.
+opencv-python>=5
+# Used only for the pre-decode pixel-count guard in /classify (an
+# Image.open() header peek, no full decode).
+Pillow>=13

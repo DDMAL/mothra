@@ -2,7 +2,11 @@
 # Prerequisite: git submodules must be checked out before `docker build`
 # (`git submodule update --init --recursive`) — `neon/` is a submodule and
 # this stage's `npm run build` builds it as part of `build:neon`.
-FROM node:20-slim AS frontend-build
+# node:22, not 20: Node 20 is EOL (04/2026), and pdfjs-dist 6.x / eslint 10
+# declare engines >=22.13. Not 24 yet: neon/ still builds with webpack 4 +
+# hard-source-webpack-plugin (hence --openssl-legacy-provider in build:neon),
+# which upstream Neon only builds/tests on Node 22.
+FROM node:22-slim AS frontend-build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -19,11 +23,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
     && rm -f neon/.git \
     && git -C neon init -q \
     && git -C neon -c user.email=docker@build -c user.name=docker commit --allow-empty -q -m init
-# build:neon shells out to `yarn` — node:20-slim already ships it, no install needed
-RUN npm run build
+# build:neon shells out to `npx yarn` — node:22-slim ships yarn 1.22, so npx
+# resolves it locally rather than downloading one.
+# CYPRESS_INSTALL_BINARY=0: neon/'s yarn install would otherwise download the
+# ~500MB Cypress binary (a devDependency for Neon's own e2e suite) on every
+# uncached build; nothing in this image runs Cypress.
+RUN CYPRESS_INSTALL_BINARY=0 npm run build
 
 # ---- stage 2: python runtime ----
-FROM python:3.11-slim AS runtime
+# 3.12: what requirements.txt is locked for (numpy 2.5 needs >=3.12), and
+# what text-service/paco/ic run too.
+FROM python:3.12-slim AS runtime
 # opencv (pulled in transitively by ultralytics) needs libGL/glib at import time
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl1 libglib2.0-0 \
@@ -34,15 +44,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Harmless on CPU-only nodes — torch just reports cuda unavailable and runs on CPU.
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 WORKDIR /app
+# torch first, from the CUDA 12.6 index: requirements.txt deliberately leaves
+# torch/torchvision (and PyPI torch's CUDA 13 runtime wheels) out, so the lock
+# install below can't pull a second, mismatched CUDA stack -- keep these two
+# pins equal to requirements.in's. cu126 ships sm_90/Hopper cubins (no PTX
+# JIT) and is the newest CUDA 12 index carrying torch 2.14.x; torch 2.15 is
+# cu132-only. CUDA runtime libs come from this wheel -- no CUDA base image
+# needed; the host driver is injected by the k8s `nvidia` RuntimeClass. On
+# CPU-only nodes this same image runs on CPU via the app's auto-device
+# (torch.cuda.is_available() -> False).
+RUN pip install --no-cache-dir torch==2.14.1 torchvision==0.29.1 \
+      --index-url https://download.pytorch.org/whl/cu126
+# Copied only now, AFTER the torch layer: that layer is ~3.8 GB, and anything
+# above it that changes -- even a comment in the lock -- gives it a new digest,
+# so every node re-pulls the whole thing (7-10+ min, enough to trip CI's 600s
+# migration wait). Placed here, it only changes with the base image or the two
+# torch pins above.
 COPY scripts/requirements.txt ./scripts/requirements.txt
-# ultralytics pulls in torch/torchvision transitively; install the CUDA 12 build
-# first (cu121 ships sm_90/Hopper cubins so no PTX JIT) so the requirements.txt
-# install below sees torch already satisfied. CUDA runtime libs come from this
-# wheel — no CUDA base image needed; the host driver is injected by the k8s
-# `nvidia` RuntimeClass. On CPU-only nodes this same image runs on CPU via the
-# app's auto-device (torch.cuda.is_available() -> False).
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu121
-RUN pip install --no-cache-dir -r scripts/requirements.txt
+# --no-deps: requirements.txt is a complete lock (minus torch), so nothing
+# needs resolving; `pip check` then fails the build if the lock ever stops
+# being complete, instead of shipping an image with a missing import.
+RUN pip install --no-cache-dir --no-deps -r scripts/requirements.txt && pip check
 # staff-finding/ is a sibling repo dir, outside this build context (context is
 # landing-page/, not the repo root) — provided via the "staff_finding"
 # additional build context (docker-compose.yml's build.additional_contexts /
