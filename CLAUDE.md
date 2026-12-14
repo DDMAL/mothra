@@ -109,25 +109,80 @@ already exist (`ic/api/.venv`, `landing-page/scripts/.venv`, `text-service/.venv
 it runs them, it doesn't create them. It also soft-warns (doesn't block) if
 Redis isn't reachable at `CELERY_BROKER_URL`.
 
-`paco-classifier-service/.venv` uses the same `requirements.txt` as
-Docker/CI — no separate macOS requirements file needed. It pins
-`tensorflow==2.15.1` (not `2.13.1`, which is what `Paco_classifier`'s own
-`newrequirements.txt` recommends): `2.13.1` hard-pins `typing-extensions<4.6.0`
-on **every** platform (confirmed via PyPI metadata directly — base package,
-`tensorflow-cpu-aws`, `tensorflow-intel` all carry the same bound), which no
-`fastapi>=0.110.0` can satisfy, so it fails identically on macOS, Linux/amd64,
-and Linux/arm64. `2.15.1`'s `typing-extensions` requirement has no upper
-bound at all, and it has a real native `macosx_11_0_arm64` wheel directly
-under the plain `tensorflow` package name — the separately-named
-`tensorflow-macos` package is vestigial for versions this recent (an empty
-dispatcher shim with no actual `tensorflow` module inside — confirmed by
-actually installing it, not assumed). `2.15.1` still predates TF 2.16's
-default switch to Keras 3, so `.h5` loading behavior should match `2.13.1`'s
-(both Keras-2 line):
+**Every Python venv is Python 3.12** (the version every image runs; `ic/` manages its
+own via `uv`). The backend's and text-service's setup steps are in
+`landing-page/README.md`; `dev.sh` prints each one when a venv is missing. All three
+services' `requirements.txt` files are **locks**, not hand-edited lists — see
+**Python dependencies** below — so they are installed with `--no-deps`:
 ```bash
-cd paco-classifier-service && python3.10 -m venv .venv \
-  && source .venv/bin/activate && pip install -r requirements.txt
+cd paco-classifier-service && python3.12 -m venv .venv \
+  && source .venv/bin/activate && pip install --no-deps -r requirements.txt
 ```
+
+`paco-classifier-service` runs **TensorFlow 2.22, i.e. Keras 3**, on the
+`models_v4/*.h5` weights that Keras 2.5 saved. They load through Keras 3's legacy-H5
+path and produce **byte-identical** layers to the old TF 2.15.1 / Keras 2 service
+(all six PNGs on the three reference pages, compared by hash). Two things in
+`main.py` make that work, and both reach into the submodule from outside it, by
+rebinding `recognition_engine.load_model` at import (`load_model_cached` looks the
+name up in module globals at call time, so its memoization is kept):
+
+- **`compile=False`.** The files' `training_config` names Adam's `decay`, which Keras
+  3 removed. They do still load with the default `compile=True`, but only after
+  warnings and an optimizer this service never uses.
+- **Model calls are capped at 2 patches (`_ChunkedModel`, `PACO_MAX_PATCHES_PER_CALL`).**
+  Keras 3 holds ~190 MB per 256×256 patch during a forward pass, against ~60 MB under
+  Keras 2, so the engine's whole-row batches (11 patches on a 1600px-wide page) took
+  McGill_MS234-064 to **3.1 GiB, over the pod's 3Gi limit**. Two patches per call
+  brought the peak back to the Keras-2 level. Splitting a batch can't change the
+  output (the models have no BatchNorm; verified byte-identical), only memory and
+  speed. On staging's CPUs it costs some speed: per patch, 2 per call is ~175ms, 4 is
+  ~165ms, while TF 2.15's whole rows were ~154ms — so TF 2.22 paco is **~15% slower
+  per page** there (McGill: 54s vs 47s), against parity on a laptop. Raise the env
+  var in the manifest to trade memory back for speed (4 ≈ +450 MB peak).
+
+Its Keras-3 log noise is expected and harmless: a Masking-layer warning per model
+(the layer is a no-op, since inputs are in [0, 1] and its `mask_value` is -1), an
+input-structure name warning per model, and a `cuInit` error (no GPU on the node).
+
+### Python dependencies (lock files)
+
+`landing-page/scripts`, `text-service` and `paco-classifier-service` each keep their
+**top-level** dependencies, with the reasons for every pin, in `requirements.in`;
+`requirements.txt` is the full lock generated from it. To change a dependency, edit
+`requirements.in` and re-lock from the repo root (needs `uv`):
+```bash
+./lock-requirements.sh                     # all three
+./lock-requirements.sh text-service        # one
+```
+It locks `--universal --python-version 3.12`. **torch is never in a lock**: which
+build to install is per platform (CUDA 12.6 in the backend image, CPU-only in
+text-service, PyPI's default on a Mac), so `requirements.in` pins torch/torchvision
+for resolution and the script leaves them (and the CUDA runtime wheels they pull)
+out. Install torch first, then `pip install --no-deps -r requirements.txt`; the
+Dockerfiles do exactly that and end with `pip check`. Before this, the backend and
+text-service installed loose `>=`/unpinned lists that resolved whatever was newest at
+build time, so two builds of the same commit could differ — that is how text-service
+once shipped ~3 GB of CUDA libraries it never used.
+
+Current pins worth knowing, each explained in its `requirements.in`:
+
+- **Backend torch 2.14.1 on `cu126`**: torch 2.15 is only published for CUDA 13.2;
+  the GPU node's driver runs cu126. Bumping torch means re-checking that index first.
+- **text-service torch 2.14.0 (CPU)**, not 2.14.1: kraken 7.x declares `torch<=2.14`.
+- **kraken 7.2, not 7.3**: on the reference pages 7.3 dropped a line of real text
+  from GentAnt1475 (and read one Breviarium word better). Re-test on more pages before
+  bumping. kraken 8 will remove the `blla.segment`/`rpred` API `mothra-text` uses.
+- **`h5py<3.15`**: TF 2.22's own cap.
+- **YOLO `max_det` is passed explicitly** (`yolo_inference.py`'s `MAX_DETECTIONS`,
+  1000): ultralytics raised its default from 300 to 1000 between patch releases, and
+  under 300 a dense page was silently truncated (GentAnt1475: 300 boxes vs 559).
+
+**In both torch-installing Dockerfiles (backend, text-service) torch goes in before
+`COPY requirements.txt`.** A lock edit then re-versions only the small layer after
+it, not the ~3.8 GB torch layer — which every node has to re-pull, and a cold pull
+can outlast the deploy's 600s migration wait (re-running the failed deploy job warms
+one more node each time).
 
 ### Manual (one terminal each)
 
@@ -1095,8 +1150,9 @@ deliberately, and `staff-finding`/`pitch-finding`/IC are numpy/scipy throughout.
 
 `paco-classifier-service` additionally reports its own server-side split in the
 terminal `result` SSE frame (`_timing_summary`) — how much of a `/classify` call
-was the **per-request** reload of both Keras `.h5` autoencoders versus the
-sliding-window inference, plus the patch and `predict()` call counts.
+was loading the two Keras `.h5` autoencoders (memoized, so near zero after the
+first request) versus the sliding-window inference, plus the patch and model-call
+counts (`model_calls` counts the 2-patch chunks, see **Running locally**).
 `paco_api.classify_stafflines()` collects it through the optional `timing_out`
 out-param (additive on both sides: an older service simply sends no `timing`
 key, and a malformed one is ignored rather than failing the call).
@@ -1124,7 +1180,9 @@ gets the MIG slice.
 `model.predict()` once per patch **per model** with a batch of exactly 1 — 84 Keras
 calls for a 1064×1342 page. It now batches one sliding-window row per call and uses
 `model(x, training=False)` (same inference arithmetic, without the per-call dataset/
-callback plumbing). Per-row batching bounds memory with no tuning knob. The `(row, col)`
+callback plumbing). Per-row batching bounded memory well enough under Keras 2; under
+Keras 3 it does not, so `paco-classifier-service` caps each call at 2 patches from the
+outside (see **Running locally**). The `(row, col)`
 arithmetic is preserved **exactly**, quirks included — `row` was reassigned inside the
 inner loop so the bottom-edge clamp stuck for that row, and the column loop ranges over
 the *unpadded* width while rows use the padded height. The submodule's
