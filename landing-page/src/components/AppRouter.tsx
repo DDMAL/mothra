@@ -114,6 +114,7 @@ interface AppRouterProps {
     manifest: Record<string, unknown> | null;
     stave_source?: string | null;
     logs?: string[];
+    mei_id?: string;
   }) => void;
   pendingBatchPairs: { xmlFile: File; imageFile: File; imageId: string }[];
   setPendingBatchPairs: (
@@ -138,6 +139,7 @@ interface AppRouterProps {
     stem?: string;
     stave_source?: string | null;
     logs?: string[];
+    mei_id?: string;
   }) => void;
 }
 

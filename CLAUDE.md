@@ -42,7 +42,7 @@ Theme colours: `#1D3335` (dark teal, primary bg/text), `#4AADAA` (accent), `#C8E
 | `projects` | id, user_id, name, steps_unlocked, used_image_names, used_model_names, deleted_at, last_opened_at, is_pinned |
 | `project_images` | stores image bytes as `BYTEA` |
 | `project_models` | model name references only (no file stored) |
-| `mei_files` | xml_content as TEXT, corrected flag, `created_at` (used to pick each image's latest MEI revision for the cantus-bundle export) |
+| `mei_files` | xml_content as TEXT, corrected flag, `created_at` (used to pick each image's latest MEI revision for the cantus-bundle export); an encode job's rows are written by the task itself (`mei_store.py`), see **Job queue** |
 | `ic_xml_files` | the GameraXML a page was encoded from (`xml_content` BYTEA — stored verbatim, since the step-3 XML-upload path accepts non-UTF-8 documents; only the JSON viewer endpoint decodes, `glyph_count`) — one current row per page, written by the encode task (`ic_xml_store.py`), delete-then-insert on re-encode; surfaced as "Generated files → Classifier XML", see **Workflow pipeline** step 2 |
 | `activity_log`, `project_logs` | audit trail per project |
 | `annotations` | YOLO detections per image (`yolo_txt`), written by the predict job |
@@ -267,6 +267,26 @@ embedded Celery beat scheduler (`celery_app.py`'s `beat_schedule`,
 long-lived pod never got swept again (see the retry note below — this got
 slightly more important, not less). Known gap: a dead worker is still
 detected via a ~90s staleness timeout rather than immediately.
+
+**An encode job saves its own MEI; the stream only reports it.** `_encode_one`
+(`tasks_encode.py`) files each page's `mei_files` row through
+`mei_store.store_encoded_mei()` right after `session_put`, together with the
+`project_logs` "encoding" entry and the `mei_produced` activity row, and puts the
+new row's `mei_id` in the `result` event. Until then only the *browser* saved it:
+`useEncodingFlow.ts` POSTed `/api/projects/{id}/mei` from that `result` event, so a
+stream that never reached the page — what happened on the first production run
+after the Python 3.12 upgrade, while the backend's event loop was blocked (see
+**Backend patterns**) — left a `succeeded` job with no MEI in the project, and
+`retry` refuses a job that succeeded. The frontend now uses `ev.mei_id` when it is
+there and POSTs only when it isn't (a worker from before this change, or a write
+that failed — `store_encoded_mei` never raises, it returns `None` and the frontend
+falls back), so a mixed rollout neither drops nor doubles a page. The stored log
+is the same text the browser used to send: the item's own "log" lines, prefixed
+`[item+1/total] ` in a batch. A resumed job's replayed `result` event no longer
+re-POSTs a second revision either. `add_mei` writes through the same
+`mei_store.insert_mei_row()`. One gap remains: a tab still running the *old*
+frontend against a new worker POSTs anyway, giving that page a second identical
+revision — harmless (`latestMeiPerImage()` shows one), and it ends at reload.
 
 **Job cancellation** (`POST /api/jobs/{id}/cancel`, `jobs_api.py`) calls
 `celery_app.control.revoke(job_id, terminate=True)` **and** flips a
@@ -819,6 +839,7 @@ rollout restart`) remains the safer habit.
 | `landing-page/scripts/images_api.py` | Project image upload/fetch/delete endpoints |
 | `landing-page/scripts/ic_api.py` | Bridges to the Interactive Classifier service — `POST /projects/{id}/ic/start`, `POST /ic/{session_id}/complete` (exports with `finalize=false`, see **Workflow pipeline** step 2), `GET /projects/{id}/ic/sessions` (what `IcSessionPicker.tsx` lists), the `ic-xml` read endpoints, and the rest of the IC-step endpoints |
 | `landing-page/scripts/ic_xml_store.py` | Writes `ic_xml_files` — the classifier XML an encode run consumed; called from `tasks_encode.py`, read back by `ic_api.py` |
+| `landing-page/scripts/mei_store.py` | Writes `mei_files` (+ its `project_logs`/`activity_log` rows) — from the encode task as each page is built, and from `add_mei`; see **Job queue** |
 | `landing-page/scripts/inference_api.py` | `POST /projects/{id}/predict` kickoff endpoint (enqueues `tasks_predict.py`), annotation CRUD |
 | `landing-page/scripts/mei_api.py` | MEI file CRUD, Neon batch-editor edit-session bootstrap |
 | `landing-page/scripts/cantus_api.py` | Proxies Cantus source lookups (incl. `siglum`) to the text-service |
@@ -846,7 +867,7 @@ rollout restart`) remains the safer habit.
 | `landing-page/src/components/AppRouter.tsx` | All view routing (switch on `view` string) |
 | `landing-page/src/hooks/useIcSettings.ts` | IC step mode (auto/manual) + shared training set — see **Workflow pipeline** step 2 |
 | `landing-page/src/utils/icQueue.ts` | Shared IC-queue helpers (`buildEncodePair`, `autoQueueImage`) used by both IC modes |
-| `landing-page/src/hooks/useEncodingFlow.ts` | Encoding state: pending files, logs, MEI content |
+| `landing-page/src/hooks/useEncodingFlow.ts` | Encoding state: pending files, logs, MEI content; takes each page's `mei_id` from the job's `result` event (POSTs the MEI only for an older worker) |
 | `landing-page/src/hooks/useProjectMutations.ts` | Project CRUD mutations |
 | `landing-page/src/hooks/useAssetSection.tsx` | Shared state for grid tabs (selection, pagination, modal, drag) |
 

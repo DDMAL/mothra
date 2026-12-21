@@ -18,6 +18,7 @@ from auth_api import (
 )
 import encode_to_mei
 from neon_manifest import neon_manifest_title as _neon_manifest_title
+from mei_store import image_in_project, insert_mei_row
 
 router = APIRouter()
 
@@ -93,28 +94,18 @@ def add_mei(project_id: int, body: AddMeiBody, user=Depends(get_current_user)):
         # just fail to resolve (confusing, not a real leak -- its own lookup
         # is already scoped by project_id too -- but a real bug on the
         # frontend side deserves a loud 400, not a silent "no image" later).
-        if body.imageId is not None:
-            cur.execute(
-                "SELECT 1 FROM project_images WHERE id=%s AND project_id=%s",
-                (body.imageId, project_id),
+        if body.imageId is not None and not image_in_project(cur, project_id, body.imageId):
+            raise HTTPException(
+                status_code=400,
+                detail=f"imageId {body.imageId!r} does not belong to project {project_id}",
             )
-            if cur.fetchone() is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"imageId {body.imageId!r} does not belong to project {project_id}",
-                )
-        mei_id = _uuid.uuid4().hex
-        cur.execute(
-            "INSERT INTO mei_files (id, project_id, name, xml_content, image_name, stave_source, image_id)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            (mei_id, project_id, body.name, body.xmlContent, body.imageName, body.staveSource, body.imageId))
-        if body.logs:
-            content = "\n".join(body.logs)
-            cur.execute(
-                "INSERT INTO project_logs (project_id, log_type, content) VALUES (%s, %s, %s)",
-                (project_id, "encoding", content)
-            )
-        _log_activity(cur, project_id, "mei_produced", body.name)
+        # Same rows the encode task now writes itself (mei_store.py); this
+        # endpoint remains the fallback for a worker that sends no mei_id.
+        mei_id = insert_mei_row(
+            cur, project_id, name=body.name, xml_content=body.xmlContent,
+            image_name=body.imageName, image_id=body.imageId,
+            stave_source=body.staveSource, logs=body.logs,
+        )
         con.commit()
         return {"id": mei_id}
 
