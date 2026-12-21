@@ -1089,6 +1089,19 @@ Implementation notes that are easy to get wrong:
 - Image bytes stored directly in `project_images.data BYTEA` — no file system or S3
 - `/predict`, `/encode-upload`, `/encode-batch`, `/text-batch/run` all run as Celery tasks (`tasks_predict.py`/`tasks_encode.py`/`tasks_text_batch.py`); kickoff endpoints validate synchronously, create a `jobs` row (with `params=` set to the exact kickoff kwargs, for retry), enqueue, and return `{"job_id": ...}` — see **Job queue** above
 - Encode job output (`mei_bytes`, `stem`, `manifest`) lives in the `job_sessions` Postgres table, read by `GET /mei/{id}` / `GET /manifest/{id}` — no more in-memory `_sessions` dict or `MANIFEST_DIR` tempfiles
+- **Routes are plain `def` unless they must `await`.** FastAPI runs a `def` route in its
+  threadpool but an `async def` one on the event loop, so a psycopg2 query, a Celery
+  `apply_async` (a Redis round-trip) or a urllib call inside `async def` stalls every request
+  the process is serving — the k8s probes included, whose timeout is 1s. On the first
+  production run after the Python 3.12 upgrade, both backend probes timed out exactly as a
+  predict and an encode were kicked off, and the encode's SSE stream never reached the
+  backend; `ic/auto-queue` (three blocking IC round-trips, one the kNN classify) and the
+  predict/encode kickoffs were all `async def`. Locally that pattern held `/healthz/live` for
+  up to 2s and serialized the auto-queue calls; as `def` routes the worst probe was 8ms. Read
+  uploads with `file.file.read()` in a `def` route. Only `stream_job` (an async generator)
+  and `put_mei_content` (awaits `request.body()`, then `asyncio.to_thread`s its DB work) stay
+  `async`. `tests/test_no_blocking_io_in_async_routes.py` fails on a known-blocking call made
+  directly inside any `async def`.
 
 ---
 

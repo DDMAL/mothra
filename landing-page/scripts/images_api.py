@@ -14,7 +14,7 @@ class UpdateImageBody(BaseModel):
     folio: Optional[str] = None
 
 @router.post("/projects/{project_id}/images")
-async def upload_image(
+def upload_image(
     project_id: int,
     file: UploadFile = FAPIFile(...),
     folio: Optional[str] = Form(None),
@@ -25,8 +25,8 @@ async def upload_image(
 ):
     with db_cursor() as (con, cur):
         require_project_owner(cur, project_id, user["id"])
-        image_bytes = await file.read()
-        original_bytes = await original_file.read() if original_file else None
+        image_bytes = file.file.read()
+        original_bytes = original_file.file.read() if original_file else None
 
         # mothra#241: every upload mints a brand-new row, even when a
         # same-named image already exists in the project. This used to reuse

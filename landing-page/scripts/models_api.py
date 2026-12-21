@@ -42,7 +42,7 @@ import hashlib
 from model_validation import inspect_yolo_checkpoint
 
 @router.post("/projects/{project_id}/models")
-async def add_model(
+def add_model(
     project_id: int,
     file: UploadFile = FAPIFile(...),
     kind: str = Form("yolo"),
@@ -57,7 +57,7 @@ async def add_model(
         dest_dir.mkdir(parents=True, exist_ok=True)
         ext = Path(file.filename).suffix if file.filename else ""
         file_path = dest_dir / f"{model_id}{ext}"
-        model_bytes = await file.read()
+        model_bytes = file.file.read()
         file_path.write_bytes(model_bytes)
 
         class_map_json, names = None, None

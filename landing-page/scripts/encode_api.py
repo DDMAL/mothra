@@ -33,7 +33,7 @@ def _check_notation_type(notation_type: Optional[str]) -> Optional[JSONResponse]
 
 
 @router.post("/encode-upload")
-async def encode_upload(
+def encode_upload(
     xml_file: UploadFile = FAPIFile(...),
     image_file: Optional[UploadFile] = FAPIFile(None),
     project_id: Optional[int] = Form(None),
@@ -53,9 +53,9 @@ async def encode_upload(
     if (err := _check_notation_type(notation_type)) is not None:
         return err
 
-    xml_bytes = await xml_file.read()
+    xml_bytes = xml_file.file.read()
     xml_filename = xml_file.filename or "uplaoded.xml"
-    image_bytes = await image_file.read() if image_file else None
+    image_bytes = image_file.file.read() if image_file else None
     image_filename = image_file.filename if image_file else None
 
     job_id = new_job_id()
@@ -83,8 +83,8 @@ async def encode_upload(
     return JSONResponse({"job_id": job_id})
 
 @router.post("/validate-mei")
-async def validate_mei_endpoint(file: UploadFile = FAPIFile(...), user=Depends(get_current_user)):
-    xml_bytes = await file.read()
+def validate_mei_endpoint(file: UploadFile = FAPIFile(...), user=Depends(get_current_user)):
+    xml_bytes = file.file.read()
     try:
         ET.fromstring(xml_bytes)
     except ET.ParseError as e:
@@ -129,7 +129,7 @@ def get_mei(session_id: str, user=Depends(get_current_user)):
     )
 
 @router.post("/encode-batch")
-async def encode_batch(
+def encode_batch(
     xml_files: list[UploadFile] = FAPIFile(...),
     image_files: list[UploadFile] = FAPIFile(...),
     image_names: Optional[list[str]] = Form(None),
@@ -169,8 +169,8 @@ async def encode_batch(
 
     items = []
     for i, (x, img) in enumerate(zip(xml_files, image_files)):
-        xml_bytes = await x.read()
-        img_bytes = await img.read()
+        xml_bytes = x.file.read()
+        img_bytes = img.file.read()
         name = image_names[i] if image_names else (img.filename or "")
         xml_upload_id = _uuid.uuid4().hex
         image_upload_id = _uuid.uuid4().hex

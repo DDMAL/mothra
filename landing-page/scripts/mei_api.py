@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Literal, Optional
+import asyncio
 import base64
 import json
 import uuid as _uuid
@@ -167,6 +168,15 @@ async def put_mei_content(project_id: int, mei_id: str, token: str, request: Req
     if not _verify_edit_token(token, project_id, mei_id):
         raise HTTPException(status_code=403, detail="invalid or expired edit token")
     xml_content = (await request.body()).decode("utf-8")
+    # The body has to be awaited, so this stays `async def` -- which means the
+    # psycopg2 work must go to a thread, not run on the event loop (see
+    # CLAUDE.md's Backend patterns: sync I/O in an async route stalls every
+    # other request, the k8s probes included).
+    await asyncio.to_thread(_save_mei_content, project_id, mei_id, xml_content)
+    return {"ok": True}
+
+
+def _save_mei_content(project_id: int, mei_id: str, xml_content: str) -> None:
     with db_cursor() as (con, cur):
         cur.execute("SELECT xml_content FROM mei_files WHERE id=%s AND project_id=%s", (mei_id, project_id))
         row = cur.fetchone()
@@ -174,7 +184,6 @@ async def put_mei_content(project_id: int, mei_id: str, token: str, request: Req
         cur.execute("UPDATE mei_files SET xml_content=%s WHERE id=%s AND project_id=%s",
                     (xml_content, mei_id, project_id))
         con.commit()
-    return {"ok": True}
 
 
 @router.post("/projects/{project_id}/mei/{mei_id}/edit-session")

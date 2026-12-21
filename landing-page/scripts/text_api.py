@@ -313,7 +313,7 @@ def run_text_finding(project_id: int, image_name: str, column_count: Optional[in
 
 
 @router.get("/projects/{project_id}/text-alignments/{alignment_id}")
-async def get_text_alignment(
+def get_text_alignment(
     project_id: int,
     alignment_id: str,
     user=Depends(get_current_user),
