@@ -570,14 +570,17 @@ this safe: `paco_api.py` falls back to raw-page stave detection, and `tasks_pred
 logs a text-finding error and finishes the job without that page's alignment.
 
 The deadlines around it must satisfy **startupProbe budget < CI rollout wait <
-`progressDeadlineSeconds`**, currently 600s/300s < 900s < 1200s. The default
+`progressDeadlineSeconds`**, currently 600s < 900s < 1200s for both. The default
 `progressDeadlineSeconds` is 600s — *exactly* `text-service`'s startup budget before the
 image pull is even counted — so the Deployment declared the rollout Failed while the pod
 was still starting normally, and `kubectl rollout status` reported that failure no matter
 how long CI was willing to wait. **Raising the CI timeout cannot fix a progress-deadline
 trip**; the deadline belongs to the Deployment. Keeping CI's wait in the middle makes it
 the single place a deploy is judged, while a genuinely wedged pod is still caught sooner
-by its startupProbe killing the container into CrashLoopBackOff.
+by its startupProbe killing the container into CrashLoopBackOff. `paco-classifier-service`'s
+budget was 300s until the TF 2.22 / Keras 3 move: its first container on the 2026-12-21
+production deploy was killed by the startupProbe after 326s of a cold boot (the warm retry
+was Ready in 56s), so it now gets text-service's 600s.
 
 **`ic` obeys the same ordering, against a shorter CI wait.** It had no `startupProbe` at
 all until 2026-09-28, so its `livenessProbe` (20s delay + 3 failures 15s apart) killed it
