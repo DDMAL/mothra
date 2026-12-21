@@ -200,9 +200,12 @@ jobs:
     # images are guaranteed to exist before we roll the deployments.
     needs: [build, resolve]
     runs-on: ubuntu-latest
-    # Bounds the job as a whole; the rollout loop below already caps itself at
-    # 300s per deployment (5 deployments = 25 min worst case).
-    timeout-minutes: 35
+    # Bounds the job as a whole. Worst case is the sum of the waits below that
+    # run one after another: migration 1200s + ic rollout 300s + the 900s
+    # rollout wait (the four deployments roll concurrently, so their sequential
+    # `rollout status` calls add up to the slowest one, not to 4 x 900s) =
+    # 40 min, plus a few minutes of checkout/apply. Raise this with any of them.
+    timeout-minutes: 45
     # Serialize per *environment*, not per branch: two staging branches would
     # otherwise get separate groups and race on the same -staging objects, while
     # production and staging deploys share no objects and are safe in parallel.
@@ -272,28 +275,53 @@ jobs:
           # Must complete before backend/worker start querying tables that
           # may not exist yet -- see auth_api.py's/migrate.py's comments.
           #
-          # 600s, not the 120s this used to be: this wait is dominated by the
-          # IMAGE PULL, not by the migration (which is sub-second -- it is a
-          # handful of idempotent ALTER ... ADD COLUMN IF NOT EXISTS). The
-          # mothra-backend image is ~3.4 GB, and a cold pull onto a node that
-          # doesn't already have the layers takes minutes: 5m15s measured on
-          # k3s-gpu-node-1 on 2026-09-24, and the staging deploy that same day
-          # failed here with the pod still in ContainerCreating. Nothing is
-          # half-applied when it trips -- this step runs before any Deployment
-          # is touched -- but it does abort a deploy whose images all built
-          # fine, for no reason other than a slow registry pull.
+          # Up to 1200s, because this wait is dominated by the IMAGE PULL, not by
+          # the migration (a handful of idempotent ALTER ... ADD COLUMN IF NOT
+          # EXISTS, sub-second). The mothra-backend image is ~4.25 GB, and a
+          # cold pull onto a node without its layers takes minutes: 5m15s on
+          # k3s-gpu-node-1 on 2026-09-24, and 11m41s on k3s-node-5 on
+          # 2026-12-21, which tripped the old 600s wait on the production deploy
+          # of the Python 3.12 upgrade (the migration then finished on its own;
+          # a re-run passed). Nothing is half-applied when this trips -- it runs
+          # before any Deployment is touched -- but it aborts a deploy whose
+          # images all built fine.
           #
-          # On failure, describe the pod as well as dumping logs: when the
-          # container never STARTED, `kubectl logs` returns only
-          # "Error from server (BadRequest): ... is waiting to start:
-          # ContainerCreating", which says nothing about why. The pod's events
-          # are where the pull progress (or an ImagePullBackOff, or an
-          # unschedulable resource request) actually shows up.
-          kubectl -n mothra wait --for=condition=complete "job/migrate${SUFFIX}" --timeout=600s \
-            || { kubectl -n mothra describe "job/migrate${SUFFIX}"; \
-                 kubectl -n mothra describe pod -l "job-name=migrate${SUFFIX}"; \
-                 kubectl -n mothra logs "job/migrate${SUFFIX}" --all-containers || true; \
-                 exit 1; }
+          # Polled rather than `kubectl wait --for=condition=complete`, which
+          # cannot see a FAILED Job and would sit out the whole 1200s on a real
+          # migration error. Here a Failed condition (backoffLimit spent) ends
+          # the wait within one poll.
+          #
+          # On failure, say which kind it was and describe the pod as well as
+          # dumping logs: when the container never STARTED, `kubectl logs`
+          # returns only "... is waiting to start: ContainerCreating", which says
+          # nothing about why. The pod's events are where the pull progress (or
+          # an ImagePullBackOff, or an unschedulable request) actually shows up.
+          JOB="job/migrate${SUFFIX}"
+          deadline=$((SECONDS + 1200))
+          result=""
+          while [ -z "$result" ]; do
+            conds=" $(kubectl -n mothra get "$JOB" -o jsonpath='{.status.conditions[?(@.status=="True")].type}' 2>/dev/null || true) "
+            case "$conds" in
+              *" Complete "*) result=complete ;;
+              *" Failed "*)   result=failed ;;
+              *) if [ "$SECONDS" -ge "$deadline" ]; then result=timeout; else sleep 10; fi ;;
+            esac
+          done
+          echo "migration: $result after ${SECONDS}s"
+          if [ "$result" != complete ]; then
+            pods=$(kubectl -n mothra get pod -l "job-name=migrate${SUFFIX}" \
+              -o jsonpath='{range .items[*]}{.metadata.name} node={.spec.nodeName} phase={.status.phase} waiting={.status.containerStatuses[0].state.waiting.reason}{"\n"}{end}' || true)
+            echo "$pods"
+            if [ "$result" = timeout ] && echo "$pods" | grep -q "waiting=ContainerCreating"; then
+              echo "::error::migration Job still pulling its image after 1200s (cold node) -- re-run the failed jobs; nothing was applied yet"
+            else
+              echo "::error::migration Job ${result}"
+            fi
+            kubectl -n mothra describe "$JOB" || true
+            kubectl -n mothra describe pod -l "job-name=migrate${SUFFIX}" || true
+            kubectl -n mothra logs "$JOB" --all-containers || true
+            exit 1
+          fi
 
       - name: Roll out IC before the backend that depends on it
         run: |

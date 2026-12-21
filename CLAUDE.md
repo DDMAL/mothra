@@ -181,7 +181,8 @@ Current pins worth knowing, each explained in its `requirements.in`:
 **In both torch-installing Dockerfiles (backend, text-service) torch goes in before
 `COPY requirements.txt`.** A lock edit then re-versions only the small layer after
 it, not the ~3.8 GB torch layer — which every node has to re-pull, and a cold pull
-can outlast the deploy's 600s migration wait (re-running the failed deploy job warms
+can outlast the deploy's migration wait (11m41s on k3s-node-5 on 2026-12-21 against
+what was then a 600s wait; it is 1200s now, and re-running the failed deploy job warms
 one more node each time).
 
 ### Manual (one terminal each)
@@ -540,8 +541,12 @@ active branches auto-deploy into it would only thrash both.
    `sha-<short>` tag (and now *fails* if that `sed` matched nothing, since `sed`
    exits 0 on no-match and would otherwise ship a stale tag), then **runs the
    migration Job to completion** (deletes any prior same-named Job, applies
-   `$dir/migrate-job.yaml`, `kubectl wait --for=condition=complete`, dumping its
-   logs and failing the deploy if it doesn't — mothra#220 row 31) *before*
+   `$dir/migrate-job.yaml`, then polls the Job's conditions for up to 1200s — a
+   cold pull of the backend image is what takes the time, and a polled wait, unlike
+   `kubectl wait --for=condition=complete`, fails within 10s of a `Failed` Job instead
+   of sitting out the whole timeout — dumping its logs and failing the deploy if it
+   doesn't complete, with an annotation saying whether the pod was still pulling
+   (re-run) or the migration failed — mothra#220 row 31) *before*
    applying `$dir/backend.yaml`/`worker.yaml`/`configmap.yaml`/`ingress.yaml`,
    then `kubectl rollout status` on
    `backend{suffix}`/`worker{suffix}`/`ic{suffix}`/`text-service{suffix}`/`paco-classifier-service{suffix}`.
