@@ -99,9 +99,11 @@ WORKER_BIN="$ROOT/landing-page/scripts/.venv/bin/celery"
 [ -x "$IC_BIN" ]      || die "missing IC venv: $IC_BIN
   → cd ic/api && uv sync"
 [ -x "$API_UVICORN" ] || die "missing landing-page venv: $API_UVICORN
-  → cd landing-page/scripts && python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt"
+  → cd landing-page/scripts && python3.12 -m venv .venv && source .venv/bin/activate \
+      && pip install torch==2.14.1 torchvision==0.29.1 && pip install --no-deps -r requirements.txt \
+      && pip install -e ../../staff-finding"
 [ -x "$WORKER_BIN" ]  || die "missing celery in landing-page venv: $WORKER_BIN
-  → cd landing-page/scripts && source .venv/bin/activate && pip install -r requirements.txt"
+  → cd landing-page/scripts && source .venv/bin/activate && pip install --no-deps -r requirements.txt"
 [ -d "$ROOT/landing-page/node_modules" ] || die "landing-page deps not installed
   → cd landing-page && npm install"
 [ -f "$ROOT/landing-page/scripts/.env" ] || echo "${C_ERR}warning:${C_RST} landing-page/scripts/.env not found — backend may fail (DATABASE_URL/MOTHRA_SECRET)" >&2
@@ -111,11 +113,12 @@ WORKER_BIN="$ROOT/landing-page/scripts/.venv/bin/celery"
 [ -f "$ROOT/pitch-finding/scripts/pitch_finder.py" ] || echo "${C_ERR}warning:${C_RST} pitch-finding submodule not checked out — MEI encoding will fall back to placeholder pitch
   → git submodule update --init pitch-finding" >&2
 [ -x "$TEXT_BIN" ] || die "missing text-finding venv: $TEXT_BIN
-    → cd text-service && python3.10 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt \
-      && pip install git+https://github.com/DDMAL/volpiano-display-utilities.git"
+    → cd text-service && python3.12 -m venv .venv && source .venv/bin/activate \
+      && pip install --no-deps torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cpu \
+      && pip install --no-deps -r requirements.txt"
 [ -x "$PACO_BIN" ] || die "missing paco-classifier-service venv: $PACO_BIN
-    → cd paco-classifier-service && python3.10 -m venv .venv && source .venv/bin/activate \
-      && pip install -r requirements.txt"
+    → cd paco-classifier-service && python3.12 -m venv .venv && source .venv/bin/activate \
+      && pip install --no-deps -r requirements.txt"
 
 if command -v redis-cli >/dev/null 2>&1; then
   redis-cli -u "$CELERY_BROKER_URL" ping >/dev/null 2>&1 || echo "${C_ERR}warning:${C_RST} Redis (Celery broker) not reachable at $CELERY_BROKER_URL — predict/encode jobs will fail to enqueue" >&2

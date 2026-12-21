@@ -41,12 +41,63 @@ import numpy as np
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from PIL import Image, UnidentifiedImageError
-from tensorflow.keras.models import load_model
+from tensorflow.keras.models import load_model as _keras_load_model
 
 PACO_DIR = Path(__file__).resolve().parent.parent / "paco-classifier"
 sys.path.insert(0, str(PACO_DIR))
 
 from Paco_classifier import recognition_engine  # noqa: E402
+
+
+# Most patches handed to one model call. recognition_engine batches a whole
+# sliding-window row per call (11 patches on a 1600px-wide page, ~30 on a
+# 6000px one). Under TF 2.22 / Keras 3 a forward pass of these U-Nets holds
+# ~190 MB per patch at its peak, against ~60 MB under TF 2.15 / Keras 2 --
+# measured 2026-12-09, same weights, same thread settings -- so an unsplit
+# row took a 1600px page to 3.1 GiB, past the pod's 3 GiB limit. Two
+# patches per call brings that page back to TF 2.15's peak (1439 vs 1450 MB)
+# at the same speed (4 per call: 1881 MB and no faster), and the peak no
+# longer grows with page width. Output is byte-identical: the layers are
+# per-sample (no batch norm), so splitting a batch changes only peak memory.
+MAX_PATCHES_PER_CALL = max(1, int(os.environ.get("PACO_MAX_PATCHES_PER_CALL", "2")))
+
+
+class _ChunkedModel:
+    """A loaded Keras model whose __call__ splits large batches into chunks
+    of MAX_PATCHES_PER_CALL. Only `model(batch, training=False)` is used by
+    recognition_engine, so that's all this forwards."""
+
+    def __init__(self, model):
+        self._model = model
+
+    def __call__(self, batch, training=False):
+        if len(batch) <= MAX_PATCHES_PER_CALL:
+            return self._model(batch, training=training)
+        return np.concatenate([
+            np.asarray(self._model(batch[i:i + MAX_PATCHES_PER_CALL], training=training))
+            for i in range(0, len(batch), MAX_PATCHES_PER_CALL)
+        ])
+
+
+def load_model(path):
+    """Keras load_model() for inference: compile=False, wrapped in
+    _ChunkedModel.
+
+    The models_v4/*.h5 files were saved by Keras 2.5 with a training_config
+    (Adam, with the `decay` argument Keras 3 removed). Compiling them under
+    Keras 3 works, but only by warning that `decay` is ignored and rebuilding
+    a fresh optimizer -- work nothing here uses, since this service never
+    trains. compile=False skips the optimizer entirely; the weights and the
+    forward pass are the same either way.
+    """
+    return _ChunkedModel(_keras_load_model(path, compile=False))
+
+
+# recognition_engine.load_model_cached() looks `load_model` up in its own
+# module globals at call time, so rebinding it here gives the submodule's
+# loader (and its memoization) both of the above without editing the
+# submodule.
+recognition_engine.load_model = load_model
 
 # No CORS middleware: this service has no authentication of its own and is
 # only ever called server-to-server, from landing-page's backend/worker over
@@ -128,17 +179,14 @@ if not BACKGROUND_MODEL_PATH.exists() or not STAFFLINES_MODEL_PATH.exists():
 
 def _validate_classifier_models() -> str | None:
     """One-time, startup-only load of both weight files as real Keras
-    models (mirrors recognition_engine.process_image_msae()'s own bare
-    load_model(path) call, so this fails on exactly the same conditions
-    inference would). The existence check above only confirms the files
+    models (through the same load_model() the engine's loader is rebound to
+    above, so this fails on exactly the same conditions inference would). The existence check above only confirms the files
     are present, not that they're valid/loadable/version-compatible --
     a corrupt or incompatible .h5 passes that check but fails every
     /classify call. Returns the error string on failure, or None if both
     models loaded successfully. Deliberately NOT re-run per request or
-    per health poll: load_model() is exactly as expensive as inference
-    (same reason process_image_msae() itself reloads fresh every call
-    instead of caching -- see health()'s docstring), so this result is
-    computed once here and cached for /ready to report cheaply.
+    per health poll: a load costs seconds on a cold page cache, so this
+    result is computed once here and cached for /ready to report cheaply.
     """
     try:
         for path in (BACKGROUND_MODEL_PATH, STAFFLINES_MODEL_PATH):
@@ -155,12 +203,13 @@ def _timing_summary(timing: dict, shape) -> dict:
     result frame carries.
 
     `model_load_s` is the prologue before the sliding window's first row --
-    dominated by recognition_engine.py's two `load_model()` calls, which run
-    per request (see the comment where `timing` is initialised). `inference_s`
+    recognition_engine.py's two `load_model_cached()` calls -- a real load on
+    the first request after start (or after a weights file changes on disk),
+    near zero afterwards -- plus the resize/padding work. `inference_s`
     is the sliding-window pass itself. `rows` is how many row-steps the window
     took; with the 256px patch and 25px padding the stride is 205px, so the
-    patch count is roughly rows * ceil(width / 205), and each patch runs
-    `predict()` once per model at batch size 1.
+    patch count is roughly rows * ceil(width / 205); the engine runs each
+    model once per row, on that row's patches as one batch.
 
     Best-effort: this only ever feeds a log line, so a missing mark or a bad
     shape yields a partial dict rather than an exception on the response path.
@@ -182,12 +231,10 @@ def _timing_summary(timing: dict, shape) -> dict:
             cols = max(1, -(-int(shape[1]) // stride))
             out["cols"] = cols
             out["patches"] = out["rows"] * cols
-            # Model invocations, which is NOT patches*2 any more: the engine
-            # batches a whole sliding-window row per call, so it is one call
-            # per row per model. Reported as a measured-ish count rather than
-            # the old patches*2 estimate, which kept printing 84 after the
-            # code had dropped to 14 and made the batching look inert.
-            out["model_calls"] = out["rows"] * 2
+            # Model invocations: the engine hands each model one row's patches
+            # per call, and _ChunkedModel splits that into
+            # MAX_PATCHES_PER_CALL-sized calls.
+            out["model_calls"] = out["rows"] * -(-cols // MAX_PATCHES_PER_CALL) * 2
     except Exception:  # noqa: BLE001 - observability only, never fail the response
         pass
     return out
@@ -220,9 +267,7 @@ def _layer_to_rgba_png(image: np.ndarray, label_map: np.ndarray, id_label: int) 
 def health():
     """Liveness signal only (see docker-compose.yml / k8s's livenessProbe).
     Deliberately does NOT exercise recognition_engine.process_image_msae()
-    -- it calls tensorflow.keras.models.load_model() fresh on every single
-    request (no caching in the vendored submodule), so there is no
-    persistent "model warmed" state to probe for on every poll; the
+    -- a full sliding-window pass is far too expensive for a probe; the
     meaningful, cheap thing to confirm here is that this process is
     actually serving HTTP (not just that the OS has a listener on the
     port, which a bare TCP probe can't tell apart from an app that bound
@@ -346,10 +391,9 @@ async def classify(request: Request, image: Annotated[UploadFile, File()]):
     # before the sliding-window loop (its line 103) emits its first
     # progress callback, so the gap between "thread started" and "first
     # callback" is the model load plus the resize/padding prologue, and
-    # everything after it is inference. That split is the whole point --
-    # those models are reloaded from disk on EVERY /classify call, and
-    # until now nothing anywhere measured what that costs per page versus
-    # the inference it precedes.
+    # everything after it is inference. The engine memoizes both models
+    # (load_model_cached), so model_load_s is a real load only on the first
+    # request after start or after a weights file changes on disk.
     timing: dict = {"started_at": None, "first_progress_at": None,
                     "finished_at": None, "rows": 0}
 

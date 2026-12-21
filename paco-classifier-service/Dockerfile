@@ -1,20 +1,20 @@
-FROM python:3.10-slim
+# 3.12: what requirements.txt is locked for, like every other service here.
+FROM python:3.12-slim
 # libgl1/libglib2.0-0: opencv-python needs these at import time on a slim
 # base (same reason text-service/Dockerfile installs them for kraken's
 # transitive opencv dependency). libsm6/libxext6/libxrender1: this pins
 # plain `opencv-python` (not `-headless`), whose wheel still links against
 # libSM/libXext/libXrender symbols at import time on some manylinux builds
-# even though nothing here ever opens a GUI window -- added preemptively
-# since this service has never actually run `import cv2` in this
-# environment yet (blocked on an unrelated runAsNonRoot startup failure, see
-# the USER directive below), not because a missing-library error was
-# actually observed.
+# even though nothing here ever opens a GUI window.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY paco-classifier-service/requirements.txt ./paco-classifier-service/requirements.txt
-RUN pip install --no-cache-dir -r paco-classifier-service/requirements.txt
+# --no-deps: requirements.txt is the complete lock, so nothing needs
+# resolving; `pip check` fails the build if the lock ever stops being
+# self-consistent.
+RUN pip install --no-cache-dir --no-deps -r paco-classifier-service/requirements.txt && pip check
 COPY paco-classifier-service/ ./paco-classifier-service/
 # Trained weights (models_v4/model_0.h5, model_1.h5) live INSIDE the
 # paco-classifier submodule itself, so this one COPY brings the code AND

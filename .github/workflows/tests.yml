@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -42,9 +42,9 @@ jobs:
         run: git submodule update --init pitch-finding
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.12"  # matches the backend image and its lock
 
       # Pillow: staffline_adapter.py's own import chain (encode_to_mei.py)
       # needs it beyond stdlib + the staff-finding package. PyYAML: pulled
@@ -112,7 +112,7 @@ jobs:
   # step. It catches the same errors in ~5s that the Docker build takes ~5min
   # to reach.
   #
-  # `npm run lint` is deliberately NOT run here: eslint currently reports ~197
+  # `npm run lint` is deliberately NOT run here: eslint currently reports ~50
   # pre-existing errors across the codebase, so adding it would fail every run
   # until that backlog is cleared. Worth adding once it is green.
   frontend:
@@ -120,14 +120,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          # Matches landing-page/Dockerfile's node:22-slim; pdfjs-dist 6.x and
+          # eslint 10 both declare engines >=22.13.
+          node-version: "22"
           cache: npm
           cache-dependency-path: landing-page/package-lock.json
 

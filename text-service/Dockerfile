@@ -1,4 +1,6 @@
-FROM python:3.10-slim
+# 3.12: what requirements.txt is locked for. Not 3.13: htrflow 0.2.6 declares
+# requires-python <3.13.
+FROM python:3.12-slim
 # git: needed because requirements install a VCS (git+https://) dependency.
 # libgl1/libglib2.0-0: opencv-python (pulled in transitively by kraken/htrflow)
 # needs these at import time on a slim base.
@@ -6,28 +8,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       git libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# torch first: requirements.txt is a complete lock *except* torch/torchvision
+# (see the repo root's lock-requirements.sh), so install the CPU-only build of
+# the pair requirements.in pins -- this service always runs on CPU, no GPU is
+# passed through. --no-deps on both installs: torch's own pure-Python deps
+# (sympy, networkx, jinja2, filelock, fsspec, typing-extensions) are already in
+# the lock, so nothing needs to come from download.pytorch.org but the two
+# wheels. That also retires the old typing-extensions workaround, which only
+# existed because pip used to resolve those deps against that index (whose
+# typing_extensions metadata name fails pip's consistency check).
+# Leaving torch unpinned here once let pip replace this CPU build with PyPI's
+# CUDA one (kraken's torch<=2.14 vs the index's newer torch) -- ~3 GB of CUDA
+# libraries in a CPU-only image.
+RUN pip install --no-cache-dir --no-deps torch==2.14.0 torchvision==0.29.0 \
+      --index-url https://download.pytorch.org/whl/cpu
+# Copied after the torch layer so editing the lock doesn't re-version it (see
+# landing-page/Dockerfile for why that matters).
 COPY text-service/requirements.txt ./text-service/requirements.txt
-# torch's own wheel index (download.pytorch.org) serves typing-extensions
-# with a metadata Name field spelled "typing_extensions" (underscore)
-# instead of the "typing-extensions" (hyphen) torch's own dependency
-# declares -- pip's consistency check rejects that mismatch outright
-# (confirmed across multiple typing-extensions releases, not one bad
-# version), falls back to building the sdist from source, and that build
-# needs flit_core, which isn't available from this same restricted index
-# either -- so the whole install fails before torch itself is even
-# fetched. The exact same wheel installs fine from the default PyPI index
-# (no consistency check trips there), so satisfy it from there first;
-# pip then sees the constraint already met below and never touches the
-# broken path.
-RUN pip install --no-cache-dir "typing-extensions>=4.10.0"
-# kraken/htrflow pull in torch/torchvision (plus pytorch-lightning/torchmetrics,
-# which just declare a torch version constraint) transitively; installing the
-# CPU-only build first — this service always runs on CPU in these containers,
-# no GPU passed through — means the requirements.txt install below sees torch
-# already satisfied and skips the much larger CUDA-enabled wheel.
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
-RUN pip install --no-cache-dir -r text-service/requirements.txt \
-    && pip install --no-cache-dir git+https://github.com/DDMAL/volpiano-display-utilities.git
+# The lock includes volpiano-display-utilities as a pinned git URL (hence git
+# above). `pip check` fails the build if the lock ever stops being complete.
+RUN pip install --no-cache-dir --no-deps -r text-service/requirements.txt && pip check
 # Tridis HTR recognition model — mothra-text's run_pipeline.py auto-discovers
 # it via platformdirs' user_data_dir("htrmopo"), globbing for the exact
 # filename "Tridis_Medieval_EarlyModern.mlmodel"; without it, text-finding

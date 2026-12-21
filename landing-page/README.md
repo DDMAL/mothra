@@ -37,9 +37,10 @@ tables and how the job queue works end to end).
 ## Prerequisites
 
 - **Node.js** (Vite + React frontend) — any recent LTS works.
-- **Python 3.9+** for the landing-page backend venv.
-- **Python 3.10** specifically for `text-service` (`kraken`/`htrflow` pin to
-  it).
+- **Python 3.12** for the landing-page backend venv (`requirements.txt` is
+  locked for it).
+- **Python 3.12** for `text-service` too (its `requirements.txt` is locked
+  for it; `htrflow` doesn't support 3.13 yet).
 - **[uv](https://docs.astral.sh/uv/)** for the `ic/api` venv (`ic/` uses
   `uv.lock`, requires Python ≥3.11 — `uv` will fetch it if you don't have
   one).
@@ -68,7 +69,7 @@ tables and how the job queue works end to end).
 Check what you have:
 
 ```bash
-node -v && python3 --version && python3.10 --version && uv --version && yarn -v && redis-cli ping
+node -v && python3.12 --version && uv --version && yarn -v && redis-cli ping
 ```
 
 ---
@@ -94,10 +95,18 @@ npm install
 
 ```bash
 cd landing-page/scripts
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install torch==2.14.1 torchvision==0.29.1   # same pins as requirements.in
+pip install --no-deps -r requirements.txt
+pip install -e ../../staff-finding
 ```
+
+`requirements.txt` is a lock generated from `requirements.in` by the repo
+root's `./lock-requirements.sh landing-page/scripts`; it deliberately leaves torch out (which build to
+install is per-platform — the Docker image uses the CUDA 12.6 one), hence the
+separate first install. To change a dependency, edit `requirements.in` and
+re-run that script.
 
 Create `landing-page/scripts/.env`:
 
@@ -145,16 +154,19 @@ Then create the venv and install dependencies:
 
 ```bash
 cd text-service
-python3.10 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pip install git+https://github.com/DDMAL/volpiano-display-utilities.git
-pip install -e ../mothra-text
+pip install --no-deps torch==2.14.0 torchvision==0.29.0 \
+  --index-url https://download.pytorch.org/whl/cpu
+pip install --no-deps -r requirements.txt
 ```
 
-The last line installs `mothra-text` into the venv so `main.py` can import
-`run_pipeline`. If `mothra-text` has no `setup.py`/`pyproject.toml` yet,
-run uvicorn with `PYTHONPATH=../mothra-text` prepended instead.
+Same lock arrangement as the backend: `requirements.txt` is generated from
+`requirements.in` by `./lock-requirements.sh text-service` and leaves torch
+out, so the CPU-only build goes in first (the service never uses a GPU, and
+PyPI's default torch would add ~3 GB of CUDA libraries). It already includes
+`volpiano-display-utilities` at a pinned commit. `mothra-text` itself isn't
+installed: `main.py` puts `../mothra-text` on `sys.path`.
 
 Then download the Tridis OCR recognition model (one-time, ~few hundred MB):
 

@@ -20,6 +20,15 @@ CATEGORY_TO_SLOT = {"text": 0, "music": 1, "staves": 2}
 # pass back toward a value never validated for that class.
 DEFAULT_STAVE_CONFIDENCE = 0.25
 
+# Per-image box cap, passed explicitly on every model call. Ultralytics'
+# own default moved 300 -> 1000 in 8.4.228, so leaving it implicit made the
+# cap depend on whichever version an image build happened to resolve: dense
+# pages (GentAnt1475_0017: 559 text/music boxes uncapped) were silently
+# truncated to exactly 300 on 8.4.226 images and not on newer ones. 1000 is
+# the current upstream default and leaves headroom over the densest page
+# measured; it bounds NMS output only, so it costs nothing on sparse pages.
+MAX_DETECTIONS = 1000
+
 
 def _cuda_available() -> bool:
     try:
@@ -123,10 +132,10 @@ class YoloModelSet:
         if self.medieval_models is not None:
             tm_model, st_model = self.medieval_models
             tm_map, st_map = self.class_maps
-            _append_boxes(lines, tm_model(to_bgr(img_arr), conf=self.tm_threshold, device=self.tm_device, verbose=False)[0], tm_map)
-            _append_boxes(lines, st_model(to_bgr(img_arr), conf=self.st_threshold, device=self.st_device, verbose=False)[0], st_map)
+            _append_boxes(lines, tm_model(to_bgr(img_arr), conf=self.tm_threshold, device=self.tm_device, max_det=MAX_DETECTIONS, verbose=False)[0], tm_map)
+            _append_boxes(lines, st_model(to_bgr(img_arr), conf=self.st_threshold, device=self.st_device, max_det=MAX_DETECTIONS, verbose=False)[0], st_map)
         else:
-            _append_boxes(lines, self.single_model(to_bgr(img_arr), conf=self.confidence_threshold, device=self.device, verbose=False)[0], self.custom_cls_map)
+            _append_boxes(lines, self.single_model(to_bgr(img_arr), conf=self.confidence_threshold, device=self.device, max_det=MAX_DETECTIONS, verbose=False)[0], self.custom_cls_map)
         return "\n".join(lines)
 
     def infer_text_music(self, img_arr) -> str:
@@ -137,7 +146,7 @@ class YoloModelSet:
         tm_model, _ = self.medieval_models
         tm_map, _ = self.class_maps
         lines = []
-        _append_boxes(lines, tm_model(to_bgr(img_arr), conf=self.tm_threshold, device=self.tm_device, verbose=False)[0], tm_map)
+        _append_boxes(lines, tm_model(to_bgr(img_arr), conf=self.tm_threshold, device=self.tm_device, max_det=MAX_DETECTIONS, verbose=False)[0], tm_map)
         return "\n".join(lines)
 
     def infer_staves(self, img_arr) -> str:
@@ -150,7 +159,7 @@ class YoloModelSet:
         _, st_model = self.medieval_models
         _, st_map = self.class_maps
         lines = []
-        _append_boxes(lines, st_model(to_bgr(img_arr), conf=self.st_threshold, device=self.st_device, verbose=False)[0], st_map)
+        _append_boxes(lines, st_model(to_bgr(img_arr), conf=self.st_threshold, device=self.st_device, max_det=MAX_DETECTIONS, verbose=False)[0], st_map)
         return "\n".join(lines)
 
     def infer_staves_raw_boxes(self, img_arr, conf: float, iou: float, imgsz: int) -> list[dict]:
@@ -165,7 +174,9 @@ class YoloModelSet:
         fixed-threshold yolo-txt line. Mirrors
         staff-finding/scripts/run_page.py's own run_fallback_redetect()
         model.predict(...) call exactly, so an equivalent standalone CLI run
-        and this in-process path behave identically.
+        and this in-process path behave identically. (The one extra kwarg,
+        max_det, pins what that CLI gets implicitly from ultralytics>=8.4.228;
+        see MAX_DETECTIONS.)
 
         Returns one dict per surviving box: {"xyxy": (x0, y0, x1, y1),
         "confidence": float}, crop-local (same coordinate frame as img_arr)
@@ -177,7 +188,7 @@ class YoloModelSet:
         _, st_model = self.medieval_models
         _, st_map = self.class_maps
         result = st_model.predict(
-            source=to_bgr(img_arr), conf=conf, iou=iou, imgsz=imgsz, device=self.st_device, save=False, verbose=False,
+            source=to_bgr(img_arr), conf=conf, iou=iou, imgsz=imgsz, device=self.st_device, max_det=MAX_DETECTIONS, save=False, verbose=False,
         )[0]
         boxes = []
         if result.boxes is not None:
