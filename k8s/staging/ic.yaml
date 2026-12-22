@@ -8,6 +8,10 @@ metadata:
     mothra.env: staging
 spec:
   replicas: 1
+  # Above CI's 600s rollout wait, so CI is the one place a deploy is judged:
+  # the default is 600s, and a tripped deadline fails `rollout status` however
+  # long CI would have waited. See the startupProbe below for the full ordering.
+  progressDeadlineSeconds: 900
   selector:
     matchLabels:
       app: ic-staging
@@ -82,21 +86,22 @@ spec:
           # that a DB hiccup cannot become a restart loop, and reports the
           # store's reachability in the payload instead.
           #
-          # failureThreshold * periodSeconds = 30 x 5s = 150s. That ceiling
-          # is not arbitrary: it must stay UNDER CI's
-          # `rollout status deploy/ic-staging --timeout=300s`
-          # (build-images.yml), which is a shorter wait than the 900s the
-          # other services get. Same ordering CLAUDE.md documents for
-          # text-service and paco:
+          # failureThreshold * periodSeconds = 60 x 5s = 300s. It was 150s
+          # until the 2026-12-22 production deploy of f858d28: the first
+          # container took 142s just to print its first log line on
+          # k3s-node-4 and was killed at 150s, and the retry left the rollout
+          # done after 267s of CI's then 300s wait.
+          #
+          # Same ordering CLAUDE.md documents for text-service and paco:
           #   startupProbe budget  <  CI rollout wait  <  progressDeadlineSeconds
-          # here 150s < 300s < 600s (the Deployment default, unset below).
-          # Raising this past 300s would hand the failure back to CI.
+          # here 300s < 600s (`rollout status deploy/ic-staging`,
+          # build-images.yml) < 900s (above). Raise all three together.
           startupProbe:
             httpGet:
               path: /healthz
               port: 8000
             periodSeconds: 5
-            failureThreshold: 30
+            failureThreshold: 60
           readinessProbe:
             tcpSocket:
               port: 8000

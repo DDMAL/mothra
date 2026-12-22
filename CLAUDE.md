@@ -597,11 +597,14 @@ was Ready in 56s), so it now gets text-service's 600s.
 all until 2026-09-28, so its `livenessProbe` (20s delay + 3 failures 15s apart) killed it
 for "not up yet" at ~65s — observed on the production deploy of `0ebc8d3`, where the pod
 was SIGTERMed at exactly 60s with `connection refused` on 8000 and survived only because
-the retry booted warm in ~25s. Its budget is **150s (30 x 5s)**, and the ceiling is real:
-CI waits `--timeout=300s` on `ic` rather than the 900s the other services get (it is
-rolled out and waited on *before* `backend`, so a compatible IC exists when the backend's
-`verify_ic_finalize_support()` runs), giving **150s < 300s < 600s**. Raising `ic`'s budget
-past 300s hands the failure straight back to CI. Its `startupProbe` uses `httpGet
+the retry booted warm in ~25s. Its budget is now **300s (60 x 5s)**; the original 150s was
+too small on the 2026-12-22 production deploy of `f858d28`, where the first container took
+142s to print its first log line on `k3s-node-4`, was killed, and the retry finished 267s
+into CI's then 300s wait. CI waits `--timeout=600s` on `ic` rather than the 900s the other
+services get (it is rolled out and waited on *before* `backend`, so a compatible IC exists
+when the backend's `verify_ic_finalize_support()` runs), and `ic` sets
+`progressDeadlineSeconds: 900`, giving **300s < 600s < 900s**. Raise all three together,
+and the deploy job's `timeout-minutes` with them. Its `startupProbe` uses `httpGet
 /healthz` while its readiness/liveness probes are still bare `tcpSocket`: IC's `healthz()`
 returns `status: "ok"` even when the database is unreachable, deliberately, so probing it
 on a schedule cannot turn a DB hiccup into a restart loop.

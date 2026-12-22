@@ -201,11 +201,11 @@ jobs:
     needs: [build, resolve]
     runs-on: ubuntu-latest
     # Bounds the job as a whole. Worst case is the sum of the waits below that
-    # run one after another: migration 1200s + ic rollout 300s + the 900s
+    # run one after another: migration 1200s + ic rollout 600s + the 900s
     # rollout wait (the four deployments roll concurrently, so their sequential
     # `rollout status` calls add up to the slowest one, not to 4 x 900s) =
-    # 40 min, plus a few minutes of checkout/apply. Raise this with any of them.
-    timeout-minutes: 45
+    # 45 min, plus a few minutes of checkout/apply. Raise this with any of them.
+    timeout-minutes: 50
     # Serialize per *environment*, not per branch: two staging branches would
     # otherwise get separate groups and race on the same -staging objects, while
     # production and staging deploys share no objects and are safe in parallel.
@@ -334,8 +334,10 @@ jobs:
           # come up first, probe a not-yet-replaced old IC pod, and abort. Both
           # images are built from this same commit, so ordering the rollout is
           # all that's needed -- there is no separate IC version to reconcile.
+          # 600s must stay above ic.yaml's 300s startupProbe budget and below
+          # its 900s progressDeadlineSeconds.
           kubectl apply -f "$DIR/ic.yaml"
-          kubectl -n mothra rollout status "deploy/ic${SUFFIX}" --timeout=300s
+          kubectl -n mothra rollout status "deploy/ic${SUFFIX}" --timeout=600s
 
       - name: Apply manifests (deployments, ingress; NOT redis/postgres/secrets/configmap)
         run: |
