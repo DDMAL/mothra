@@ -852,6 +852,7 @@ rollout restart`) remains the safer habit.
 | `landing-page/scripts/projects_api.py` | Project CRUD, export/duplicate, activity/log-download endpoints |
 | `landing-page/scripts/images_api.py` | Project image upload/fetch/delete endpoints |
 | `landing-page/scripts/ic_api.py` | Bridges to the Interactive Classifier service — `POST /projects/{id}/ic/start`, `POST /ic/{session_id}/complete` (exports with `finalize=false`, see **Workflow pipeline** step 2), `GET /projects/{id}/ic/sessions` (what `IcSessionPicker.tsx` lists), the `ic-xml` read endpoints, and the rest of the IC-step endpoints |
+| `landing-page/scripts/ic_http.py` | `read_url()`, the one urlopen `ic_api.py` calls IC through — turns a lost or timed-out reply into `URLError`, which plain urllib only does for connect failures; stdlib only, so CI can test it |
 | `landing-page/scripts/ic_xml_store.py` | Writes `ic_xml_files` — the classifier XML an encode run consumed; called from `tasks_encode.py`, read back by `ic_api.py` |
 | `landing-page/scripts/mei_store.py` | Writes `mei_files` (+ its `project_logs`/`activity_log` rows) — from the encode task as each page is built, and from `add_mei`; see **Job queue** |
 | `landing-page/scripts/inference_api.py` | `POST /projects/{id}/predict` kickoff endpoint (enqueues `tasks_predict.py`), annotation CRUD |

@@ -40,3 +40,19 @@ def test_leaves_unrelated_dot_untouched():
     # a stem that itself contains a dot but doesn't end in ".mei" must not
     # be truncated
     assert neon_manifest_title("MS234.005v") == "MS234.005v"
+
+
+def test_edit_manifest_has_every_key_neon_requires():
+    # Required keys and types from neon/src/utils/manifest/NeonSchema.json
+    # (the neon submodule isn't checked out in CI).
+    from datetime import datetime
+
+    from neon_manifest import build_edit_manifest
+
+    m = build_edit_manifest(manifest_id="a", annotation_id="b", mei_name="p.mei",
+                            image_ref="data:x", content_url="/api/x")
+    assert isinstance(m["@context"], list) and isinstance(m["mei_annotations"], list)
+    assert all(isinstance(m[k], str) for k in ("title", "timestamp", "image"))
+    assert m["title"] == "p" and datetime.fromisoformat(m["timestamp"]).tzinfo is not None
+    (a,) = m["mei_annotations"]
+    assert {k: type(v) for k, v in a.items()} == dict.fromkeys(("id", "type", "body", "target"), str)
