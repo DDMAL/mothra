@@ -42,6 +42,7 @@ from pydantic import BaseModel
 from config import IC_API_URL, IC_PUBLIC_URL
 
 from auth_api import get_current_user, db_cursor, require_project_owner
+from ic_http import read_url
 from perf_log import timed
 
 logger = logging.getLogger(__name__)
@@ -165,29 +166,25 @@ def _post_multipart(url: str, fields: dict[str, str], files: list[tuple], timeou
 
     req = urllib.request.Request(url, data=bytes(body), method="POST")
     req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    return read_url(req, timeout)[:2]
 
 
 def _post_empty(url: str, timeout: int = 120):
     """POST with no body and return ``(status, body_bytes, headers)``."""
     req = urllib.request.Request(url, data=b"", method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read(), resp.headers
+    return read_url(req, timeout)
 
 
 def _get(url: str, timeout: int = 30):
     """GET and return ``(status, body_bytes)``. Raises ``HTTPError`` on 4xx/5xx."""
     req = urllib.request.Request(url, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    return read_url(req, timeout)[:2]
 
 
 def _delete(url: str, timeout: int = 30):
     """DELETE and return ``(status, body_bytes)``. Raises ``HTTPError`` on 4xx/5xx."""
     req = urllib.request.Request(url, method="DELETE")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.status, resp.read()
+    return read_url(req, timeout)[:2]
 
 
 def _ic_unreachable(exc: Exception) -> HTTPException:

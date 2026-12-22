@@ -17,7 +17,7 @@ from auth_api import (
     cleanup_stale_neon_manifests,
 )
 import encode_to_mei
-from neon_manifest import neon_manifest_title as _neon_manifest_title
+from neon_manifest import build_edit_manifest
 from mei_store import image_in_project, insert_mei_row, latest_identical_mei
 
 router = APIRouter()
@@ -296,27 +296,10 @@ def create_edit_session(project_id: int, mei_id: str, user=Depends(get_current_u
 
     content_url = f"/api/projects/{project_id}/mei/{mei_id}/content?token={edit_token}"
     image_ref = image_data_uri or ""
-    manifest = {
-        "@context": [
-            "http://www.w3.org/ns/anno.jsonld",
-            {
-                "schema": "http://schema.org/",
-                "title": "schema:name",
-                "timestamp": "schema:dateModified",
-                "image": {"@id": "schema:image", "@type": "@id"},
-                "mei_annotations": {"@id": "Annotation", "@type": "@id", "@container": "@list"},
-            },
-        ],
-        "@id": f"urn:uuid:{manifest_id}",
-        "title": _neon_manifest_title(mei_name),
-        "image": image_ref,
-        "mei_annotations": [{
-            "id": f"urn:uuid:{annotation_id}",
-            "type": "Annotation",
-            "body": content_url,
-            "target": image_ref,
-        }]
-    }
+    manifest = build_edit_manifest(
+        manifest_id=manifest_id, annotation_id=annotation_id,
+        mei_name=mei_name, image_ref=image_ref, content_url=content_url,
+    )
 
     NEON_MANIFESTS_DIR.mkdir(parents=True, exist_ok=True)
     (NEON_MANIFESTS_DIR / f"{session_id}.jsonld").write_text(json.dumps(manifest))
