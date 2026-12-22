@@ -1303,7 +1303,7 @@ def build_mei(
     clef_line_map: Optional[dict[str, int]] = None,
 ) -> bytes:
     ET.register_namespace("", MEI_NS)
-    mei = ET.Element(_tag("mei"), {"meiversion": "5.0.0-dev"})
+    mei = ET.Element(_tag("mei"), {"meiversion": REQUIRED_MEI_VERSION})
     neume_mapping = resolve_neume_mapping(notation_type)
     special_mapping = resolve_special_mapping(notation_type)
     missing_classes: set[str] = set()
@@ -1848,7 +1848,12 @@ def scale_text_alignment(text_alignment: Optional[dict], factor_x: float, factor
     return scaled
 
 
-REQUIRED_MEI_VERSION = "5.0.0-dev"
+# What Neon's bundled Verovio (6.4.1) writes on every save. It must also be a
+# version Neon can validate against: Neon fetches the schema by this name and
+# falls back to MEI's moving `dev` one, which only accepts 6.0-dev. The old
+# "5.0.0-dev" schema is no longer published, so every page opened as INVALID
+# (mothra#326). When Neon's Verovio moves to a new MEI version, move this too.
+REQUIRED_MEI_VERSION = "6.0-dev"
 
 def validate_mei(xml_bytes: bytes) -> list[str]:
     warnings = []

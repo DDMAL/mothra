@@ -893,3 +893,12 @@ def test_build_mei_drops_and_logs_accid_with_no_neume_on_its_stave(capsys):
     err = capsys.readouterr().err
     assert "accidental(s) dropped" in err
     assert "gflat" in err
+
+def test_mei_declares_the_version_neons_verovio_writes():
+    """mothra#326: an unpublished version ("5.0.0-dev") made Neon mark every
+    freshly encoded page INVALID until its first edit."""
+    xml = mei.build_mei({}, [], Path("page.jpg"), 900, 1300, "test")
+    assert ET.fromstring(xml).get("meiversion") == "6.0-dev"
+    assert not [w for w in mei.validate_mei(xml) if "meiversion" in w]
+    old = xml.replace(b'meiversion="6.0-dev"', b'meiversion="5.0.0-dev"')
+    assert [w for w in mei.validate_mei(old) if "meiversion" in w]
