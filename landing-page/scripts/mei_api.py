@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Literal, Optional
+import asyncio
 import base64
 import json
 import uuid as _uuid
@@ -17,6 +18,7 @@ from auth_api import (
 )
 import encode_to_mei
 from neon_manifest import neon_manifest_title as _neon_manifest_title
+from mei_store import image_in_project, insert_mei_row, latest_identical_mei
 
 router = APIRouter()
 
@@ -92,28 +94,27 @@ def add_mei(project_id: int, body: AddMeiBody, user=Depends(get_current_user)):
         # just fail to resolve (confusing, not a real leak -- its own lookup
         # is already scoped by project_id too -- but a real bug on the
         # frontend side deserves a loud 400, not a silent "no image" later).
-        if body.imageId is not None:
-            cur.execute(
-                "SELECT 1 FROM project_images WHERE id=%s AND project_id=%s",
-                (body.imageId, project_id),
+        if body.imageId is not None and not image_in_project(cur, project_id, body.imageId):
+            raise HTTPException(
+                status_code=400,
+                detail=f"imageId {body.imageId!r} does not belong to project {project_id}",
             )
-            if cur.fetchone() is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"imageId {body.imageId!r} does not belong to project {project_id}",
-                )
-        mei_id = _uuid.uuid4().hex
-        cur.execute(
-            "INSERT INTO mei_files (id, project_id, name, xml_content, image_name, stave_source, image_id)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s)",
-            (mei_id, project_id, body.name, body.xmlContent, body.imageName, body.staveSource, body.imageId))
-        if body.logs:
-            content = "\n".join(body.logs)
-            cur.execute(
-                "INSERT INTO project_logs (project_id, log_type, content) VALUES (%s, %s, %s)",
-                (project_id, "encoding", content)
-            )
-        _log_activity(cur, project_id, "mei_produced", body.name)
+        # Same rows the encode task now writes itself (mei_store.py); this
+        # endpoint remains the fallback for a worker that sends no mei_id.
+        # A frontend from before that change POSTs every MEI the task already
+        # filed, so re-saving the page's latest revision verbatim is a no-op
+        # that answers with the existing id instead of a duplicate revision.
+        existing = latest_identical_mei(
+            cur, project_id, image_id=body.imageId, image_name=body.imageName,
+            xml_content=body.xmlContent,
+        )
+        if existing:
+            return {"id": existing}
+        mei_id = insert_mei_row(
+            cur, project_id, name=body.name, xml_content=body.xmlContent,
+            image_name=body.imageName, image_id=body.imageId,
+            stave_source=body.staveSource, logs=body.logs,
+        )
         con.commit()
         return {"id": mei_id}
 
@@ -167,6 +168,15 @@ async def put_mei_content(project_id: int, mei_id: str, token: str, request: Req
     if not _verify_edit_token(token, project_id, mei_id):
         raise HTTPException(status_code=403, detail="invalid or expired edit token")
     xml_content = (await request.body()).decode("utf-8")
+    # The body has to be awaited, so this stays `async def` -- which means the
+    # psycopg2 work must go to a thread, not run on the event loop (see
+    # CLAUDE.md's Backend patterns: sync I/O in an async route stalls every
+    # other request, the k8s probes included).
+    await asyncio.to_thread(_save_mei_content, project_id, mei_id, xml_content)
+    return {"ok": True}
+
+
+def _save_mei_content(project_id: int, mei_id: str, xml_content: str) -> None:
     with db_cursor() as (con, cur):
         cur.execute("SELECT xml_content FROM mei_files WHERE id=%s AND project_id=%s", (mei_id, project_id))
         row = cur.fetchone()
@@ -174,7 +184,6 @@ async def put_mei_content(project_id: int, mei_id: str, token: str, request: Req
         cur.execute("UPDATE mei_files SET xml_content=%s WHERE id=%s AND project_id=%s",
                     (xml_content, mei_id, project_id))
         con.commit()
-    return {"ok": True}
 
 
 @router.post("/projects/{project_id}/mei/{mei_id}/edit-session")

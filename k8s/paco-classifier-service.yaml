@@ -36,13 +36,13 @@ spec:
     type: Recreate
   # progressDeadlineSeconds must sit ABOVE this pod's own startup budget, or
   # the Deployment declares the rollout Failed while the pod is still starting
-  # legitimately. The default is 600s against a 300s startupProbe budget
-  # (60 x 5s) below -- which leaves under 5 minutes for the image pull, and a
-  # cold pull of this image was measured at 4m28s on k3s-test. 1200s keeps the
-  # decision with CI's `rollout status --timeout=900s` (build-images.yml),
-  # which is the single place a deploy is judged. A pod that is genuinely
-  # wedged is still caught, and faster: the startupProbe kills the container
-  # at 300s and it CrashLoopBackOffs.
+  # legitimately. The default is 600s, which is this pod's whole 600s
+  # startupProbe budget (120 x 5s) below before the image pull is even
+  # counted -- and a cold pull of this image was measured at 4m28s on
+  # k3s-test. 1200s keeps the decision with CI's `rollout status
+  # --timeout=900s` (build-images.yml), which is the single place a deploy is
+  # judged. A pod that is genuinely wedged is still caught, and faster: the
+  # startupProbe kills the container at 600s and it CrashLoopBackOffs.
   #
   # Ordering to preserve when any of these move:
   #   startupProbe budget  <  CI rollout wait  <  progressDeadlineSeconds
@@ -120,15 +120,20 @@ spec:
           # exceed -- restarting it before it ever finishes booting, over
           # and over. A startupProbe suspends both liveness and readiness
           # checks until it succeeds once, so a slow-but-eventually-fine
-          # boot isn't mistaken for a hang. failureThreshold * periodSeconds
-          # = 5 minutes of grace, generous for a cold TF+Keras import but
-          # still bounded -- a genuinely hung container still gets killed.
+          # boot isn't mistaken for a hang, while a genuinely hung container
+          # still gets killed.
           startupProbe:
             httpGet:
               path: /health
               port: 8003
             periodSeconds: 5
-            failureThreshold: 60
+            # 120 x 5s = 10 minutes, the same budget text-service needed.
+            # 60 (5 min) was not enough for a cold TF 2.22 / Keras 3 boot: on
+            # the 2026-12-21 production deploy the first container on
+            # k3s-node-3 was killed by this probe after 326s (exit 137), and
+            # the retry, with page cache warm, was Ready 56s later. Keep it
+            # under CI's 900s rollout wait (see progressDeadlineSeconds above).
+            failureThreshold: 120
           readinessProbe:
             httpGet:
               path: /ready

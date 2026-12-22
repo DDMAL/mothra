@@ -687,7 +687,7 @@ def ic_training_presets(user=Depends(get_current_user)) -> list[str]:
 
 
 @router.post("/projects/{project_id}/ic/auto-queue")
-async def ic_auto_queue(
+def ic_auto_queue(
     project_id: int,
     imageName: Annotated[str, Form()],
     # mothra#241 / CodeRabbit: see IcStartRequest.imageId's comment -- same
@@ -772,7 +772,7 @@ async def ic_auto_queue(
     create_files = []
     for tf in training_files or []:
         create_files.append(
-            ("training_files", tf.filename or "training.xml", "application/xml", await tf.read())
+            ("training_files", tf.filename or "training.xml", "application/xml", tf.file.read())
         )
     try:
         with timed("ic/sessions/from-staging", image=imageName) as t_create:

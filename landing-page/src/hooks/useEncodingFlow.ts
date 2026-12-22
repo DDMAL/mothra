@@ -42,6 +42,7 @@ export function useEncodingFlow(
     stem?: string;
     stave_source?: string | null;
     logs?: string[];
+    mei_id?: string;
   }) => {
     const pair = pendingBatchPairs[ev.item];
     const stem =
@@ -67,7 +68,12 @@ export function useEncodingFlow(
       imageName,
       staveSource: (ev.stave_source as MeiFile["staveSource"]) ?? null,
     };
-    if (selectedProjectId) {
+    if (ev.mei_id) {
+      // The encode task already filed this MEI (mei_store.py) -- posting it
+      // again would add a duplicate revision.
+      newMeiFile.id = ev.mei_id;
+    } else if (selectedProjectId) {
+      // Fallback for a worker that predates server-side saving (no mei_id).
       const r = await apiFetch(`/api/projects/${selectedProjectId}/mei`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -102,6 +108,7 @@ export function useEncodingFlow(
     manifest: Record<string, unknown> | null;
     stave_source?: string | null;
     logs?: string[];
+    mei_id?: string;
   }) => {
     setNeonManifest(ev.manifest ?? null);
     const stem =
@@ -121,7 +128,10 @@ export function useEncodingFlow(
       imageName: pendingImageFile?.name ?? undefined,
       staveSource: (ev.stave_source as MeiFile["staveSource"]) ?? null,
     };
-    if (selectedProjectId) {
+    if (ev.mei_id) {
+      // Already filed by the encode task; see handleEncodeBatchResult.
+      newMeiFile.id = ev.mei_id;
+    } else if (selectedProjectId) {
       const r = await apiFetch(`/api/projects/${selectedProjectId}/mei`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

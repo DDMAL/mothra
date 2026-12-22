@@ -158,4 +158,12 @@ if (DIST_DIR / "assets").is_dir() and (DIST_DIR / "index.html").is_file():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str):
-        return FileResponse(DIST_DIR / "index.html")
+        # no-cache = "revalidate before use", not "don't store". FileResponse
+        # doesn't answer If-None-Match with a 304, so this re-sends the whole
+        # file each navigation -- under 2 KB. Without it the browser cached index.html
+        # heuristically off Last-Modified, so after a deploy a freshly opened
+        # tab could still load the previous build's /assets bundle -- seen on
+        # staging on 2026-12-21, where a pre-deploy frontend re-POSTed MEIs the
+        # new encode task had already saved. The hashed /assets files above are
+        # content-addressed and stay cacheable.
+        return FileResponse(DIST_DIR / "index.html", headers={"Cache-Control": "no-cache"})

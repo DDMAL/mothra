@@ -63,7 +63,7 @@ async def stream_job(job_id: str):
     )
 
 @router.get("/jobs/{job_id}")
-async def get_job(job_id: str, user=Depends(get_current_user)):
+def get_job(job_id: str, user=Depends(get_current_user)):
     with db_cursor() as (con, cur):
         cur.execute("SELECT project_id, status FROM jobs WHERE job_id=%s", (job_id,))
         row = cur.fetchone()
@@ -75,7 +75,7 @@ async def get_job(job_id: str, user=Depends(get_current_user)):
     return {"job_id": job_id, "status": status}
 
 @router.post("/jobs/{job_id}/cancel")
-async def cancel_job(job_id: str, user=Depends(get_current_user)):
+def cancel_job(job_id: str, user=Depends(get_current_user)):
     with db_cursor() as (con, cur):
         cur.execute("SELECT project_id, status FROM jobs WHERE job_id=%s", (job_id,))
         row = cur.fetchone()
@@ -87,12 +87,12 @@ async def cancel_job(job_id: str, user=Depends(get_current_user)):
         if status in ("succeeded", "failed", "cancelled"):
             return {"ok": True, "status": status}
 
-    await asyncio.to_thread(celery_app.control.revoke, job_id, terminate=True, signal="SIGTERM")
-    await asyncio.to_thread(publish_event, job_id, {"type": "cancelled", "message": "cancelled by user"})
+    celery_app.control.revoke(job_id, terminate=True, signal="SIGTERM")
+    publish_event(job_id, {"type": "cancelled", "message": "cancelled by user"})
     return {"ok": True}
 
 @router.post("/jobs/{job_id}/retry")
-async def retry_job(job_id: str, user=Depends(get_current_user)):
+def retry_job(job_id: str, user=Depends(get_current_user)):
     with db_cursor() as (con, cur):
         cur.execute("SELECT kind, project_id, status, params, attempt FROM jobs WHERE job_id=%s", (job_id,))
         row = cur.fetchone()

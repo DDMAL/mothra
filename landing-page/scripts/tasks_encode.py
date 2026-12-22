@@ -22,6 +22,7 @@ from encode_to_mei import (
 import staffline_adapter
 import pitch_stage
 from ic_xml_store import store_ic_xml
+from mei_store import store_encoded_mei
 from perf_log import stage_timer
 
 def _fetch_original_bytes(
@@ -238,17 +239,30 @@ def _resolve_hints(
 def _encode_one(publish, xml_bytes, xml_filename, image_bytes, image_filename,
                 project_id, image_name, clef_shape, clef_line, item=None,
                 include_name_fields=False, allow_synthetic_lines=False,
-                notation_type=None, image_id=None):
+                notation_type=None, image_id=None, total=None):
     """Runs the checking/validating/processing pipeline for one XML+image
     pair, publishing the same event sequence the old synchronous generator
     yielded. Returns (session_id, result_payload).
 
     mothra#241: image_id (project_images.id), when the caller has one, is
     preferred over image_name for hint resolution and is echoed back in the
-    result payload so add_mei can store it on the resulting mei_files row --
+    result payload and stored on the resulting mei_files row --
     image_name alone is not unique within a project once duplicate-named
-    uploads are allowed."""
+    uploads are allowed.
+
+    When the job has a project, the MEI is also filed in ``mei_files`` here
+    (``mei_store.store_encoded_mei``) and the ``result`` event carries its
+    ``mei_id`` -- see mei_store.py for why that moved off the browser. The
+    rows match what the frontend's ``add_mei`` call used to send, logs
+    included: every "log" line this item emitted, prefixed ``[item+1/total] ``
+    in a batch exactly as ProcessingPage.tsx prefixes them.
+    ``total`` is the batch size, for that prefix."""
+    log_prefix = f"[{item + 1}/{total if total is not None else '?'}] " if item is not None else ""
+    item_logs: list[str] = []
+
     def ev(obj):
+        if obj.get("type") == "log":
+            item_logs.append(f"{log_prefix}{obj.get('message')}")
         if item is not None:
             obj = {**obj, "item": item}
         publish(obj)
@@ -381,8 +395,22 @@ def _encode_one(publish, xml_bytes, xml_filename, image_bytes, image_filename,
         with stage_timer(ev, "manifest+session-write", mei_bytes=len(mei_bytes_out)):
             manifest = build_neon_manifest(mei_bytes_out, image_data_uri or str(image_ref), stem) if image_data_uri else None
             session_put(session_id, mei_bytes_out, stem, manifest, project_id=project_id)
+        with stage_timer(ev, "mei-file-write"):
+            mei_id = store_encoded_mei(
+                project_id, name=f"{stem}.mei",
+                xml_content=mei_bytes_out.decode("utf-8", "replace"),
+                image_name=image_name or image_filename, image_id=image_id,
+                stave_source=stave_source,
+                # Everything logged so far for this item. This write's own
+                # [timing] line is published when the block exits, so it is
+                # in the job stream but not in the stored log.
+                logs=list(item_logs),
+                warn=lambda m: ev({"type": "log", "message": m}),
+            )
 
         result = {"session_id": session_id, "mei_base64": mei_b64, "manifest": manifest, "stave_source": stave_source}
+        if mei_id:
+            result["mei_id"] = mei_id
         if include_name_fields:
             result["image_name"] = image_filename
             result["image_id"] = image_id
@@ -435,7 +463,7 @@ def run_encode_batch_task(job_id, items, project_id, clef_shape, clef_line,
                 publish, xml_bytes, item["xml_filename"], image_bytes, item["image_filename"],
                 project_id, item["image_name"], clef_shape, clef_line,
                 item=i, include_name_fields=True, allow_synthetic_lines=allow_synthetic_lines,
-                notation_type=notation_type, image_id=item.get("image_id"),
+                notation_type=notation_type, image_id=item.get("image_id"), total=len(items),
             )
             succeeded.append({"item": i, "session_id": session_id,
                                "name": item["image_filename"] or item["xml_filename"]})

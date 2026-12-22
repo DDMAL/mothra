@@ -42,7 +42,7 @@ Theme colours: `#1D3335` (dark teal, primary bg/text), `#4AADAA` (accent), `#C8E
 | `projects` | id, user_id, name, steps_unlocked, used_image_names, used_model_names, deleted_at, last_opened_at, is_pinned |
 | `project_images` | stores image bytes as `BYTEA` |
 | `project_models` | model name references only (no file stored) |
-| `mei_files` | xml_content as TEXT, corrected flag, `created_at` (used to pick each image's latest MEI revision for the cantus-bundle export) |
+| `mei_files` | xml_content as TEXT, corrected flag, `created_at` (used to pick each image's latest MEI revision for the cantus-bundle export); an encode job's rows are written by the task itself (`mei_store.py`), see **Job queue** |
 | `ic_xml_files` | the GameraXML a page was encoded from (`xml_content` BYTEA — stored verbatim, since the step-3 XML-upload path accepts non-UTF-8 documents; only the JSON viewer endpoint decodes, `glyph_count`) — one current row per page, written by the encode task (`ic_xml_store.py`), delete-then-insert on re-encode; surfaced as "Generated files → Classifier XML", see **Workflow pipeline** step 2 |
 | `activity_log`, `project_logs` | audit trail per project |
 | `annotations` | YOLO detections per image (`yolo_txt`), written by the predict job |
@@ -181,7 +181,8 @@ Current pins worth knowing, each explained in its `requirements.in`:
 **In both torch-installing Dockerfiles (backend, text-service) torch goes in before
 `COPY requirements.txt`.** A lock edit then re-versions only the small layer after
 it, not the ~3.8 GB torch layer — which every node has to re-pull, and a cold pull
-can outlast the deploy's 600s migration wait (re-running the failed deploy job warms
+can outlast the deploy's migration wait (11m41s on k3s-node-5 on 2026-12-21 against
+what was then a 600s wait; it is 1200s now, and re-running the failed deploy job warms
 one more node each time).
 
 ### Manual (one terminal each)
@@ -267,6 +268,32 @@ embedded Celery beat scheduler (`celery_app.py`'s `beat_schedule`,
 long-lived pod never got swept again (see the retry note below — this got
 slightly more important, not less). Known gap: a dead worker is still
 detected via a ~90s staleness timeout rather than immediately.
+
+**An encode job saves its own MEI; the stream only reports it.** `_encode_one`
+(`tasks_encode.py`) files each page's `mei_files` row through
+`mei_store.store_encoded_mei()` right after `session_put`, together with the
+`project_logs` "encoding" entry and the `mei_produced` activity row, and puts the
+new row's `mei_id` in the `result` event. Until then only the *browser* saved it:
+`useEncodingFlow.ts` POSTed `/api/projects/{id}/mei` from that `result` event, so a
+stream that never reached the page — what happened on the first production run
+after the Python 3.12 upgrade, while the backend's event loop was blocked (see
+**Backend patterns**) — left a `succeeded` job with no MEI in the project, and
+`retry` refuses a job that succeeded. The frontend now uses `ev.mei_id` when it is
+there and POSTs only when it isn't (a worker from before this change, or a write
+that failed — `store_encoded_mei` never raises, it returns `None` and the frontend
+falls back), so a mixed rollout neither drops nor doubles a page. The stored log
+is the same text the browser used to send: the item's own "log" lines, prefixed
+`[item+1/total] ` in a batch. A resumed job's replayed `result` event no longer
+re-POSTs a second revision either. `add_mei` writes through the same
+`mei_store.insert_mei_row()`, and treats a POST whose XML is byte-identical to the
+page's latest revision as a no-op that answers with the existing id
+(`mei_store.latest_identical_mei()`). That is what keeps a frontend from before this
+change — which POSTs every MEI the task already filed — from doubling each page; the
+first staging deploy did exactly that, because the browser had cached `index.html`
+heuristically and loaded the previous build. `main.py`'s `serve_spa` now sends
+`index.html` with `Cache-Control: no-cache` (the hashed `/assets` stay cacheable), so a
+deploy reaches the next page load; the idempotent `add_mei` covers tabs left open
+across one.
 
 **Job cancellation** (`POST /api/jobs/{id}/cancel`, `jobs_api.py`) calls
 `celery_app.control.revoke(job_id, terminate=True)` **and** flips a
@@ -520,8 +547,12 @@ active branches auto-deploy into it would only thrash both.
    `sha-<short>` tag (and now *fails* if that `sed` matched nothing, since `sed`
    exits 0 on no-match and would otherwise ship a stale tag), then **runs the
    migration Job to completion** (deletes any prior same-named Job, applies
-   `$dir/migrate-job.yaml`, `kubectl wait --for=condition=complete`, dumping its
-   logs and failing the deploy if it doesn't — mothra#220 row 31) *before*
+   `$dir/migrate-job.yaml`, then polls the Job's conditions for up to 1200s — a
+   cold pull of the backend image is what takes the time, and a polled wait, unlike
+   `kubectl wait --for=condition=complete`, fails within 10s of a `Failed` Job instead
+   of sitting out the whole timeout — dumping its logs and failing the deploy if it
+   doesn't complete, with an annotation saying whether the pod was still pulling
+   (re-run) or the migration failed — mothra#220 row 31) *before*
    applying `$dir/backend.yaml`/`worker.yaml`/`configmap.yaml`/`ingress.yaml`,
    then `kubectl rollout status` on
    `backend{suffix}`/`worker{suffix}`/`ic{suffix}`/`text-service{suffix}`/`paco-classifier-service{suffix}`.
@@ -550,14 +581,17 @@ this safe: `paco_api.py` falls back to raw-page stave detection, and `tasks_pred
 logs a text-finding error and finishes the job without that page's alignment.
 
 The deadlines around it must satisfy **startupProbe budget < CI rollout wait <
-`progressDeadlineSeconds`**, currently 600s/300s < 900s < 1200s. The default
+`progressDeadlineSeconds`**, currently 600s < 900s < 1200s for both. The default
 `progressDeadlineSeconds` is 600s — *exactly* `text-service`'s startup budget before the
 image pull is even counted — so the Deployment declared the rollout Failed while the pod
 was still starting normally, and `kubectl rollout status` reported that failure no matter
 how long CI was willing to wait. **Raising the CI timeout cannot fix a progress-deadline
 trip**; the deadline belongs to the Deployment. Keeping CI's wait in the middle makes it
 the single place a deploy is judged, while a genuinely wedged pod is still caught sooner
-by its startupProbe killing the container into CrashLoopBackOff.
+by its startupProbe killing the container into CrashLoopBackOff. `paco-classifier-service`'s
+budget was 300s until the TF 2.22 / Keras 3 move: its first container on the 2026-12-21
+production deploy was killed by the startupProbe after 326s of a cold boot (the warm retry
+was Ready in 56s), so it now gets text-service's 600s.
 
 **`ic` obeys the same ordering, against a shorter CI wait.** It had no `startupProbe` at
 all until 2026-09-28, so its `livenessProbe` (20s delay + 3 failures 15s apart) killed it
@@ -819,6 +853,7 @@ rollout restart`) remains the safer habit.
 | `landing-page/scripts/images_api.py` | Project image upload/fetch/delete endpoints |
 | `landing-page/scripts/ic_api.py` | Bridges to the Interactive Classifier service — `POST /projects/{id}/ic/start`, `POST /ic/{session_id}/complete` (exports with `finalize=false`, see **Workflow pipeline** step 2), `GET /projects/{id}/ic/sessions` (what `IcSessionPicker.tsx` lists), the `ic-xml` read endpoints, and the rest of the IC-step endpoints |
 | `landing-page/scripts/ic_xml_store.py` | Writes `ic_xml_files` — the classifier XML an encode run consumed; called from `tasks_encode.py`, read back by `ic_api.py` |
+| `landing-page/scripts/mei_store.py` | Writes `mei_files` (+ its `project_logs`/`activity_log` rows) — from the encode task as each page is built, and from `add_mei`; see **Job queue** |
 | `landing-page/scripts/inference_api.py` | `POST /projects/{id}/predict` kickoff endpoint (enqueues `tasks_predict.py`), annotation CRUD |
 | `landing-page/scripts/mei_api.py` | MEI file CRUD, Neon batch-editor edit-session bootstrap |
 | `landing-page/scripts/cantus_api.py` | Proxies Cantus source lookups (incl. `siglum`) to the text-service |
@@ -846,7 +881,7 @@ rollout restart`) remains the safer habit.
 | `landing-page/src/components/AppRouter.tsx` | All view routing (switch on `view` string) |
 | `landing-page/src/hooks/useIcSettings.ts` | IC step mode (auto/manual) + shared training set — see **Workflow pipeline** step 2 |
 | `landing-page/src/utils/icQueue.ts` | Shared IC-queue helpers (`buildEncodePair`, `autoQueueImage`) used by both IC modes |
-| `landing-page/src/hooks/useEncodingFlow.ts` | Encoding state: pending files, logs, MEI content |
+| `landing-page/src/hooks/useEncodingFlow.ts` | Encoding state: pending files, logs, MEI content; takes each page's `mei_id` from the job's `result` event (POSTs the MEI only for an older worker) |
 | `landing-page/src/hooks/useProjectMutations.ts` | Project CRUD mutations |
 | `landing-page/src/hooks/useAssetSection.tsx` | Shared state for grid tabs (selection, pagination, modal, drag) |
 
@@ -1089,6 +1124,19 @@ Implementation notes that are easy to get wrong:
 - Image bytes stored directly in `project_images.data BYTEA` — no file system or S3
 - `/predict`, `/encode-upload`, `/encode-batch`, `/text-batch/run` all run as Celery tasks (`tasks_predict.py`/`tasks_encode.py`/`tasks_text_batch.py`); kickoff endpoints validate synchronously, create a `jobs` row (with `params=` set to the exact kickoff kwargs, for retry), enqueue, and return `{"job_id": ...}` — see **Job queue** above
 - Encode job output (`mei_bytes`, `stem`, `manifest`) lives in the `job_sessions` Postgres table, read by `GET /mei/{id}` / `GET /manifest/{id}` — no more in-memory `_sessions` dict or `MANIFEST_DIR` tempfiles
+- **Routes are plain `def` unless they must `await`.** FastAPI runs a `def` route in its
+  threadpool but an `async def` one on the event loop, so a psycopg2 query, a Celery
+  `apply_async` (a Redis round-trip) or a urllib call inside `async def` stalls every request
+  the process is serving — the k8s probes included, whose timeout is 1s. On the first
+  production run after the Python 3.12 upgrade, both backend probes timed out exactly as a
+  predict and an encode were kicked off, and the encode's SSE stream never reached the
+  backend; `ic/auto-queue` (three blocking IC round-trips, one the kNN classify) and the
+  predict/encode kickoffs were all `async def`. Locally that pattern held `/healthz/live` for
+  up to 2s and serialized the auto-queue calls; as `def` routes the worst probe was 8ms. Read
+  uploads with `file.file.read()` in a `def` route. Only `stream_job` (an async generator)
+  and `put_mei_content` (awaits `request.body()`, then `asyncio.to_thread`s its DB work) stay
+  `async`. `tests/test_no_blocking_io_in_async_routes.py` fails on a known-blocking call made
+  directly inside any `async def`.
 
 ---
 

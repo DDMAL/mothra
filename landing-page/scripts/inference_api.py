@@ -42,7 +42,7 @@ class PredictBody(BaseModel):
     text_source_id: Optional[int] = None
 
 @router.post("/projects/{project_id}/predict")
-async def run_predict(
+def run_predict(
     project_id: int,
     body: PredictBody,
     user=Depends(get_current_user),
@@ -95,7 +95,7 @@ def delete_annotation(project_id: int, annotation_id: str, user=Depends(get_curr
 
 
 @router.get("/projects/{project_id}/annotations/{annotation_id}")
-async def get_annotation_txt(
+def get_annotation_txt(
     project_id: int,
     annotation_id: str,
     user=Depends(get_current_user),
@@ -115,7 +115,7 @@ async def get_annotation_txt(
 
 
 @router.get("/projects/{project_id}/stafflines/{detection_id}")
-async def get_staffline_detection(
+def get_staffline_detection(
     project_id: int,
     detection_id: str,
     user=Depends(get_current_user),
