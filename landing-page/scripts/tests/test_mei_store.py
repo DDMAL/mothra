@@ -183,3 +183,50 @@ def test_encode_one_omits_mei_id_when_nothing_was_written(monkeypatch):
     assert len(calls) == 1
     assert "mei_id" not in result
     assert "mei_id" not in next(e for e in events if e["type"] == "result")
+
+
+# --- add_mei idempotency against a pre-server-save frontend ----------------
+
+class LatestRowCursor:
+    """Answers latest_identical_mei's single SELECT from a fixed latest row."""
+
+    def __init__(self, latest):
+        self.latest, self.executed = latest, []
+
+    def execute(self, sql, params=()):
+        self.executed.append((sql, params))
+
+    def fetchone(self):
+        if self.latest is None:
+            return None
+        mei_id, xml = self.latest
+        return (mei_id, xml == self.executed[-1][1][0])
+
+
+def test_identical_latest_revision_is_reused():
+    cur = LatestRowCursor(("abc", "<mei/>"))
+    assert mei_store.latest_identical_mei(cur, 7, image_id="img1", image_name="p.jpg",
+                                          xml_content="<mei/>") == "abc"
+    sql, params = cur.executed[0]
+    assert "image_id=%s" in sql and params == ("<mei/>", 7, "img1")
+
+
+def test_different_latest_revision_is_not_reused():
+    cur = LatestRowCursor(("abc", "<mei>corrected</mei>"))
+    assert mei_store.latest_identical_mei(cur, 7, image_id="img1", image_name=None,
+                                          xml_content="<mei/>") is None
+
+
+def test_page_without_id_matches_by_name_among_idless_rows():
+    cur = LatestRowCursor(("abc", "<mei/>"))
+    assert mei_store.latest_identical_mei(cur, 7, image_id=None, image_name="p.jpg",
+                                          xml_content="<mei/>") == "abc"
+    sql, params = cur.executed[0]
+    assert "image_id IS NULL AND image_name=%s" in sql and params == ("<mei/>", 7, "p.jpg")
+
+
+def test_no_page_key_or_no_rows_means_insert():
+    assert mei_store.latest_identical_mei(LatestRowCursor(("abc", "<mei/>")), 7, image_id=None,
+                                          image_name=None, xml_content="<mei/>") is None
+    assert mei_store.latest_identical_mei(LatestRowCursor(None), 7, image_id="img1",
+                                          image_name=None, xml_content="<mei/>") is None

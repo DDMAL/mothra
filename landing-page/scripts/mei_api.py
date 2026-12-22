@@ -18,7 +18,7 @@ from auth_api import (
 )
 import encode_to_mei
 from neon_manifest import neon_manifest_title as _neon_manifest_title
-from mei_store import image_in_project, insert_mei_row
+from mei_store import image_in_project, insert_mei_row, latest_identical_mei
 
 router = APIRouter()
 
@@ -101,6 +101,15 @@ def add_mei(project_id: int, body: AddMeiBody, user=Depends(get_current_user)):
             )
         # Same rows the encode task now writes itself (mei_store.py); this
         # endpoint remains the fallback for a worker that sends no mei_id.
+        # A frontend from before that change POSTs every MEI the task already
+        # filed, so re-saving the page's latest revision verbatim is a no-op
+        # that answers with the existing id instead of a duplicate revision.
+        existing = latest_identical_mei(
+            cur, project_id, image_id=body.imageId, image_name=body.imageName,
+            xml_content=body.xmlContent,
+        )
+        if existing:
+            return {"id": existing}
         mei_id = insert_mei_row(
             cur, project_id, name=body.name, xml_content=body.xmlContent,
             image_name=body.imageName, image_id=body.imageId,

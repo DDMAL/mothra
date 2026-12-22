@@ -285,9 +285,15 @@ falls back), so a mixed rollout neither drops nor doubles a page. The stored log
 is the same text the browser used to send: the item's own "log" lines, prefixed
 `[item+1/total] ` in a batch. A resumed job's replayed `result` event no longer
 re-POSTs a second revision either. `add_mei` writes through the same
-`mei_store.insert_mei_row()`. One gap remains: a tab still running the *old*
-frontend against a new worker POSTs anyway, giving that page a second identical
-revision — harmless (`latestMeiPerImage()` shows one), and it ends at reload.
+`mei_store.insert_mei_row()`, and treats a POST whose XML is byte-identical to the
+page's latest revision as a no-op that answers with the existing id
+(`mei_store.latest_identical_mei()`). That is what keeps a frontend from before this
+change — which POSTs every MEI the task already filed — from doubling each page; the
+first staging deploy did exactly that, because the browser had cached `index.html`
+heuristically and loaded the previous build. `main.py`'s `serve_spa` now sends
+`index.html` with `Cache-Control: no-cache` (the hashed `/assets` stay cacheable), so a
+deploy reaches the next page load; the idempotent `add_mei` covers tabs left open
+across one.
 
 **Job cancellation** (`POST /api/jobs/{id}/cancel`, `jobs_api.py`) calls
 `celery_app.control.revoke(job_id, terminate=True)` **and** flips a

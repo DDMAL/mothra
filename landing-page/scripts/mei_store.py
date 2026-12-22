@@ -41,6 +41,34 @@ def image_in_project(cur, project_id: int, image_id: str) -> bool:
     return cur.fetchone() is not None
 
 
+def latest_identical_mei(cur, project_id: int, *, image_id: Optional[str],
+                         image_name: Optional[str], xml_content: str) -> Optional[str]:
+    """The id of the page's newest ``mei_files`` row if its XML is exactly
+    ``xml_content``, else ``None``.
+
+    What makes ``add_mei`` safe against a frontend from before server-side
+    saving: such a page POSTs every encoded MEI that the task has *already*
+    filed, byte for byte, so without this each one became a second identical
+    revision. A page is matched the way the task files it -- by ``image_id``
+    when there is one, else by name among rows that have no id."""
+    if image_id:
+        cur.execute(
+            "SELECT id, xml_content = %s FROM mei_files WHERE project_id=%s AND image_id=%s"
+            " ORDER BY created_at DESC LIMIT 1",
+            (xml_content, project_id, image_id),
+        )
+    elif image_name:
+        cur.execute(
+            "SELECT id, xml_content = %s FROM mei_files WHERE project_id=%s"
+            " AND image_id IS NULL AND image_name=%s ORDER BY created_at DESC LIMIT 1",
+            (xml_content, project_id, image_name),
+        )
+    else:
+        return None
+    row = cur.fetchone()
+    return row[0] if row and row[1] else None
+
+
 def insert_mei_row(
     cur,
     project_id: int,
